@@ -12,7 +12,7 @@ It started as a dashboard for Ulster County, New York, and works for any state. 
 - **County:** every department with its incidents, reporting coverage month by month (gaps are easy to spot), call categories and history.
 - **Towns:** municipalities from Census boundaries (for example the Town of Esopus with its hamlets Port Ewen, Connelly and Rifton), plus the place names departments use in their addresses.
 - **Department:** calls month by month (click a month to filter the page), call types, a day-by-hour heatmap, location types, actions taken, call length, mutual aid given and received, other agencies, fire damage and smoke alarms, the last 100 calls, stations and units, and NFIRS history by year and month.
-- **History, 1980–2025:** yearly totals from NFIRS, shown next to the current year from NERIS.
+- **History, 1980–2025:** yearly totals from NFIRS on every state, county, town and department page, shown next to the current year from NERIS. Click any year to see it month by month, with its most common incident types.
 - **Search** for departments, towns and counties (press `/`). **Settings** pick the state and a start page, saved per browser.
 - **On-demand states:** nothing is downloaded for a state until someone picks it. After that, it's refreshed every night.
 
@@ -43,6 +43,16 @@ All the sources are public and free, and none of them needs an API key.
 `data/` holds the extracts the project started from, taken on 2026-12-11: NERIS departments for the US and New York, New York stations, every 2026 NERIS incident for Ulster County, the NYS directory, and the Ulster NERIS ⇄ NYS reconciliation. `firedash/counties.json` (Census county names) and `firedash/nfirs41_codes.json` (NFIRS 4.1 incident type names, from FEMA's code list) ship with the code. The dashboard itself downloads fresh data; it doesn't read `data/`. `scripts/` has the one-off pulls that made those extracts, and `dashboard_sample/` is the first static Ulster County prototype.
 
 The NFIRS yearly files (46 zips, about 18 GB) aren't included. Download them from FEMA (see below).
+
+### Ready-made database
+
+Each [release](https://github.com/zspalding12083/fire-dashboard/releases) has a database snapshot with New York loaded: NERIS departments, stations and 2026 incidents, Census towns, and NFIRS history for 1980–2025. Use it to skip the download and the NFIRS import:
+
+```bash
+gunzip firedash-YYYY-MM-DD.db.gz
+python3 -m firedash --db firedash-YYYY-MM-DD.db serve --port 9480
+python3 -m firedash --db firedash-YYYY-MM-DD.db refresh   # optional: bring NERIS up to date
+```
 
 ## Running it
 
@@ -78,7 +88,10 @@ The zips are read without unpacking them, and only the loaded states are kept. A
 ```bash
 sudo ./deploy/install.sh            # install or update
 sudo ./deploy/install.sh --refresh  # ...and refresh the loaded states now
+sudo ./deploy/snapshot.sh           # write a gzipped copy of the database to /srv/firedash/
 ```
+
+Outside the installer, `python3 -m firedash --db firedash.db snapshot firedash.db.gz` does the same: it writes a consistent copy while the server keeps running, and leaves out the refresh log.
 
 ## How it works
 

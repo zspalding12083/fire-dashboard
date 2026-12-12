@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS nfirs_month (
   state TEXT, fdid TEXT, month TEXT, cat TEXT, n INTEGER, resp_sum INTEGER, resp_n INTEGER
 );
 CREATE INDEX IF NOT EXISTS nfirs_month_fd ON nfirs_month(state, fdid);
+CREATE INDEX IF NOT EXISTS nfirs_month_sm ON nfirs_month(state, month);
 CREATE TABLE IF NOT EXISTS nfirs_type (
   state TEXT, fdid TEXT, year INTEGER, inc_type TEXT, n INTEGER
 );

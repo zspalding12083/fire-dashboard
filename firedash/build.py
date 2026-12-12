@@ -405,6 +405,69 @@ def _median(db, tbl, where, args):
                       f"ORDER BY duration LIMIT 1 OFFSET ?", (*args, n // 2)).fetchone()[0]
 
 
+def _hist_scope(db, kind, key, name=None):
+    """(state, where, args) selecting the NFIRS departments of a page, as its history uses them."""
+    if kind == "state":
+        return (key, "m.state=?", (key,)) if key in STATES else None
+    st = store.BY_FIPS.get(key[2:4] if kind == "dept" else key[:2])
+    if not st:
+        return None
+    if kind == "county":
+        return st, ("m.state=? AND m.fdid IN (SELECT fdid FROM nfirs_fd WHERE state=? AND county=? UNION "
+                    "SELECT nfirs_fdid FROM departments WHERE county=? AND nfirs_fdid IS NOT NULL)"), \
+            (st, st, key[2:], key)
+    if kind == "dept":
+        rows = db.execute("SELECT nfirs_fdid FROM departments WHERE neris_id=?", (key,)).fetchall()
+    elif kind == "muni":
+        rows = db.execute("SELECT nfirs_fdid FROM departments WHERE muni=?", (key,)).fetchall()
+    elif kind == "town":
+        rows = db.execute("SELECT nfirs_fdid FROM departments WHERE state=? AND upper(trim(city))=?",
+                          (st, (name or "").strip().upper())).fetchall()
+    else:
+        return None
+    fdids = sorted({r[0] for r in rows if r[0]})
+    if not fdids:
+        return None
+    return st, f"m.state=? AND m.fdid IN ({','.join('?' * len(fdids))})", (st, *fdids)
+
+
+def history_year(db, kind, key, year, name=None):
+    """One NFIRS year of a page, month by month by category, with its most common incident types."""
+    scope = _hist_scope(db, kind, key, name)
+    if not scope:
+        return None
+    st, where, args = scope
+    rows = db.execute(f"""SELECT m.month, m.cat, sum(m.n) n, sum(m.resp_sum) rs, sum(m.resp_n) rn
+                          FROM nfirs_month m WHERE {where} AND m.month >= ? AND m.month < ?
+                          GROUP BY 1, 2 ORDER BY 1""", (*args, f"{year}-01", f"{year + 1}-01")).fetchall()
+    if not rows:
+        return None
+    months = {}
+    for r in rows:
+        m = months.setdefault(r["month"], {"month": r["month"], "incidents": 0, "by_cat": {}, "_rs": 0, "_rn": 0})
+        m["incidents"] += r["n"]
+        m["by_cat"][r["cat"]] = r["n"]
+        m["_rs"] += r["rs"] or 0
+        m["_rn"] += r["rn"] or 0
+    out = []
+    for mo in (f"{year}-{i:02d}" for i in range(1, 13)):   # every month, so a missing month shows as empty
+        m = months.get(mo, {"month": mo, "incidents": 0, "by_cat": {}, "_rs": 0, "_rn": 0})
+        m["avg_response"] = round(m["_rs"] / m["_rn"], 1) if m["_rn"] else None
+        m.pop("_rs"), m.pop("_rn")
+        out.append(m)
+    names = {r["code"]: r["descr"] for r in db.execute("SELECT code, descr FROM nfirs_codes WHERE field='INC_TYPE'")}
+    types = []
+    for r in db.execute(f"""SELECT m.inc_type, sum(m.n) n FROM nfirs_type m WHERE {where} AND m.year=?
+                            GROUP BY 1 ORDER BY 2 DESC LIMIT 15""", (*args, year)):
+        c = r["inc_type"]
+        code = c[len(NFIRS_PREFIX_41):] if c and c.startswith(NFIRS_PREFIX_41) else c
+        types.append({"code": code, "label": names.get(c) or (f"Type {code}" if c else "Not recorded"),
+                      "category": NFIRS_CATS.get((code or "")[:1], "Other"), "n": r["n"]})
+    reported = sorted(r["cat"] for r in db.execute(
+        "SELECT DISTINCT cat FROM nfirs_year WHERE state=? AND year=?", (st, year)))
+    return {"year": year, "months": out, "types": types, "reported": reported}
+
+
 def dept_history(db, st, fdid):
     """A department's NFIRS history: yearly totals, months, and its most common incident types."""
     h = _history(db, "m.state=? AND m.fdid=?", (st, fdid))

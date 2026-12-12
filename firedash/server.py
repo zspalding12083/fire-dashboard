@@ -38,7 +38,8 @@ class App:
                     self._cache.move_to_end(key)
                     return self._cache[key]
             fn = {"state": build.state, "county": build.county, "dept": build.department,
-                  "town": build.town, "muni": build.muni, "search": build.search}[view]
+                  "town": build.town, "muni": build.muni, "search": build.search,
+                  "hist": build.history_year}[view]
             result = fn(db, *args)
             body = None if result is None else json.dumps(result, separators=(",", ":")).encode()
             with self._lock:
@@ -115,6 +116,10 @@ def make_handler(app):
                     body = app.data("state", m.group(1))
                 elif m := re.fullmatch(r"/api/search/([A-Z]{2})\.json", path):
                     body = app.data("search", m.group(1))
+                elif m := re.fullmatch(r"/api/history/(state|county|muni|town|dept)/([A-Z]{2}|\d{5}|\d{10}|FD\d{8})\.json", path):
+                    y = (qs.get("year") or [""])[0]
+                    name = (qs.get("name") or [""])[0].strip()[:80] or None
+                    body = app.data("hist", m.group(1), m.group(2), int(y), name) if re.fullmatch(r"(19|20)\d\d", y) else None
                 elif m := re.fullmatch(r"/api/muni/(\d{10})\.json", path):
                     body = app.data("muni", m.group(1))
                 elif m := re.fullmatch(r"/api/town/([A-Z]{2})\.json", path):

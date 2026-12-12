@@ -1,6 +1,11 @@
-"""python3 -m firedash --db PATH {serve,refresh,load-state,drop-state,nfirs-import,status}"""
+"""python3 -m firedash --db PATH {serve,refresh,load-state,drop-state,nfirs-import,status,snapshot}"""
 import argparse
 import contextlib
+import gzip
+import os
+import shutil
+import sqlite3
+import tempfile
 import json
 import sys
 
@@ -25,6 +30,8 @@ def main(argv=None):
     ds.add_argument("state")
     sub.add_parser("nfirs-import", help="read the NFIRS zip files for the loaded states")
     sub.add_parser("status", help="show loaded states and the last refreshes")
+    sn = sub.add_parser("snapshot", help="write a compact, gzipped copy of the database (safe while serving)")
+    sn.add_argument("out", help="output file, e.g. firedash.db.gz, or - for standard output")
     a = p.parse_args(argv)
     log = lambda m: print(m, flush=True)
 
@@ -34,6 +41,9 @@ def main(argv=None):
             sys.exit(f"unknown state {x!r}; use a two-letter abbreviation such as NY")
         return x
 
+    if a.cmd == "snapshot":
+        snapshot(a.db, a.out)
+        return
     if a.cmd == "serve":
         server.serve(a.db, a.host, a.port, a.title, a.nfirs_dir)
         return
@@ -58,6 +68,29 @@ def main(argv=None):
                 print(json.dumps(dict(r)))
             for r in db.execute("SELECT * FROM refresh_log ORDER BY id DESC LIMIT 10"):
                 print(json.dumps(dict(r)))
+
+
+def snapshot(db_path, out):
+    """VACUUM INTO a temp file beside the database (a consistent copy, even mid-refresh),
+    drop the local refresh log, then gzip it to `out`."""
+    folder = os.path.dirname(os.path.abspath(db_path))
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        copy = os.path.join(tmp, "snapshot.db")
+        src = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        src.execute("VACUUM INTO ?", (copy,))
+        src.close()
+        db = sqlite3.connect(copy)
+        db.execute("DELETE FROM refresh_log")
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.commit()
+        db.execute("VACUUM")
+        db.close()
+        dst = sys.stdout.buffer if out == "-" else open(out, "wb")
+        with open(copy, "rb") as f, gzip.GzipFile(fileobj=dst, mode="wb", compresslevel=6, filename="") as z:
+            shutil.copyfileobj(f, z, 1 << 20)
+        if out != "-":
+            dst.close()
+        print(f"snapshot: {os.path.getsize(copy) / 1e6:.0f} MB database", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
