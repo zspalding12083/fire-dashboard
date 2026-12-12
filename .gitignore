@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+# databases and the big NFIRS downloads stay local
+*.db
+*.db-wal
+*.db-shm
+*.db.lock
+*.zip
+# local working notes and editor/agent settings
+STATUS.md
+.claude/

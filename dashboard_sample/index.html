@@ -1,0 +1,349 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+.fd{display:flex;flex-direction:column;gap:var(--cds-gap-lg);font-family:var(--font-anthropic-sans);color:var(--color-fg)}
+.fd-title{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);margin:0}
+.fd-lede{font-size:var(--cds-font-size-body);margin:var(--cds-gap-xs) 0 0;max-width:60rem}
+.fd-note{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin:var(--cds-gap-xs) 0 0}
+.fd-h2{font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium);margin:var(--cds-gap-md) 0 0}
+.fd-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--cds-gap-md)}
+.fd-card{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg);min-width:0}
+.fd-tile-label{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.fd-tile-val{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);font-variant-numeric:tabular-nums;margin-top:var(--cds-gap-xs);min-height:1.2em}
+.fd-tile-sub{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin-top:var(--cds-gap-xs)}
+.fd-grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:var(--cds-gap-md)}
+.fd-card-h{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:0}
+.fd-card-sub{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin:var(--cds-gap-xs) 0 var(--cds-gap-md)}
+.fd-chart{position:relative;min-height:220px;width:100%}
+.fd-chart svg{display:block;overflow:visible}
+.fd-chart text{fill:var(--cds-text-secondary);font-size:var(--cds-font-size-caption);font-family:var(--font-anthropic-sans)}
+.fd-chart text.fd-val{fill:var(--color-fg);font-variant-numeric:tabular-nums}
+.fd-tip{position:absolute;pointer-events:none;background:var(--cds-surface-popover);border:1px solid var(--cds-border);box-shadow:var(--cds-shadow-popover);border-radius:var(--cds-radius);padding:var(--cds-pad-xs) var(--cds-pad-sm);font-size:var(--cds-font-size-caption);color:var(--cds-text-secondary);white-space:nowrap;z-index:5}
+.fd-tip-h{color:var(--color-fg);font-weight:var(--cds-font-weight-medium)}
+.fd-legend{display:flex;flex-wrap:wrap;gap:var(--cds-gap-md);font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);margin-bottom:var(--cds-gap-sm)}
+.fd-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.fd-sw-partial{background:var(--color-warn)}
+.fd-sw-none{background:var(--cds-chart-muted)}
+.fd-tablewrap{overflow-x:auto}
+.fd-table{width:100%;border-collapse:collapse;font-size:var(--cds-font-size-caption);font-variant-numeric:tabular-nums}
+.fd-table th{text-align:left;font-weight:var(--cds-font-weight-medium);color:var(--color-fg-muted);border-bottom:1px solid var(--color-border-line);padding:var(--cds-pad-xs) var(--cds-pad-sm);white-space:nowrap}
+.fd-table td{border-bottom:1px solid var(--color-border-line);padding:var(--cds-pad-xs) var(--cds-pad-sm);white-space:nowrap}
+.fd-table .fd-n{text-align:right}
+.fd-err{font-size:var(--cds-font-size-caption);color:var(--color-bad);padding:var(--cds-pad-md) 0}
+.fd-details{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.fd-details summary{cursor:pointer;color:var(--color-fg)}
+.fd-details p{margin:var(--cds-gap-xs) 0}
+</style>
+
+<div class="fd">
+  <header id="top">
+    <h1 class="fd-title">Fire departments — Ulster County, NY</h1>
+    <p class="fd-lede" id="takeaway"><b data-draw="k-top" data-source="ulster_kpis" data-field="top_department" data-row="0">—</b> handled <b data-draw="k-topshare" data-source="ulster_kpis" data-field="top_share_pct" data-row="0">—</b> of the county's <b data-draw="k-inc2" data-source="ulster_kpis" data-field="incidents" data-row="0">—</b> incidents reported to NERIS so far in 2026, and <b data-draw="k-rep2" data-source="ulster_kpis" data-field="reporting" data-row="0">—</b> of <b data-draw="k-deps2" data-source="ulster_kpis" data-field="departments" data-row="0">—</b> departments have reported at least one incident.</p>
+    <p class="fd-note">Incidents cover <span data-draw="window">—</span>, from NERIS Public (published about 60 days late). Departments report voluntarily and unevenly, so these counts are a floor, not a total.</p>
+  </header>
+
+  <section class="fd-tiles" id="kpis">
+    <div class="fd-card" id="kpi-depts" data-embeddable>
+      <div class="fd-tile-label">Departments</div>
+      <div class="fd-tile-val dash-skeleton" data-draw="k-deps" data-source="ulster_kpis" data-field="departments" data-row="0">—</div>
+      <div class="fd-tile-sub">In NERIS for Ulster County</div>
+    </div>
+    <div class="fd-card" id="kpi-incidents" data-embeddable>
+      <div class="fd-tile-label">Incidents, 2026 to date</div>
+      <div class="fd-tile-val dash-skeleton" data-draw="k-inc" data-source="ulster_kpis" data-field="incidents" data-row="0">—</div>
+      <div class="fd-tile-sub">All incident types</div>
+    </div>
+    <div class="fd-card" id="kpi-reporting" data-embeddable>
+      <div class="fd-tile-label">Departments reporting</div>
+      <div class="fd-tile-val dash-skeleton" data-draw="k-rep" data-source="ulster_kpis" data-field="reporting" data-row="0">—</div>
+      <div class="fd-tile-sub"><span data-draw="k-full" data-source="ulster_kpis" data-field="full_year" data-row="0">—</span> reported in 8 or more months</div>
+    </div>
+    <div class="fd-card" id="kpi-ff" data-embeddable>
+      <div class="fd-tile-label">Volunteer firefighters</div>
+      <div class="fd-tile-val dash-skeleton" data-draw="k-vol" data-source="ulster_kpis" data-field="volunteers" data-row="0">—</div>
+      <div class="fd-tile-sub">plus <span data-draw="k-car" data-source="ulster_kpis" data-field="career" data-row="0">—</span> career full-time</div>
+    </div>
+  </section>
+
+  <div class="fd-grid2">
+    <section class="fd-card" id="card-depts" data-embeddable>
+      <h2 class="fd-card-h">Incidents by department</h2>
+      <p class="fd-card-sub">Reported to NERIS in 2026, colored by how many months each department has reported</p>
+      <div class="fd-legend"><span><i class="fd-sw" data-sw="primary"></i>Reporting (8+ months)</span><span><i class="fd-sw fd-sw-partial"></i>Partial (1–7 months)</span><span><i class="fd-sw fd-sw-none"></i>None yet</span></div>
+      <div class="fd-chart dash-skeleton" data-draw="dept-bars" data-source="ulster_depts" id="chart-depts"></div>
+    </section>
+
+    <section class="fd-card" id="card-coverage" data-embeddable>
+      <h2 class="fd-card-h">Reporting coverage by month</h2>
+      <p class="fd-card-sub">Incidents per department per month; an empty square means nothing was reported that month</p>
+      <div class="fd-chart dash-skeleton" data-draw="coverage" data-source="ulster_monthly ulster_depts" id="chart-coverage"></div>
+    </section>
+  </div>
+
+  <div class="fd-grid2">
+    <section class="fd-card" id="card-types" data-embeddable>
+      <h2 class="fd-card-h">What departments respond to</h2>
+      <p class="fd-card-sub">Ulster County incidents in 2026 by primary incident category</p>
+      <div class="fd-chart dash-skeleton" data-draw="types" data-source="ulster_types" id="chart-types" style="min-height:180px"></div>
+    </section>
+
+    <section class="fd-card" id="card-states" data-embeddable>
+      <h2 class="fd-card-h">New York among the states</h2>
+      <p class="fd-card-sub">New York ranks <b data-draw="ny-rank" data-source="ny_vs_us" data-field="ny_rank" data-row="0">—</b> for NERIS incidents in 2026, with <b data-draw="ny-inc" data-source="ny_vs_us" data-field="ny_incidents" data-row="0">—</b> from <b data-draw="ny-deps" data-source="ny_vs_us" data-field="ny_departments" data-row="0">—</b> departments. Top 15 states shown.</p>
+      <div class="fd-chart dash-skeleton" data-draw="states" data-source="us_states" id="chart-states"></div>
+    </section>
+  </div>
+
+  <section class="fd-card" id="card-table">
+    <h2 class="fd-card-h">All Ulster County departments</h2>
+    <p class="fd-card-sub">Staffing and stations come from each department's own NERIS profile; blanks mean the department hasn't filled that in</p>
+    <div class="fd-tablewrap">
+      <table class="fd-table" id="tbl-depts" data-source="ulster_depts" data-row-key="department">
+        <thead><tr>
+          <th data-field="department">Department</th>
+          <th data-field="nys_fdid">NYS FDID</th>
+          <th data-field="type">Type</th>
+          <th data-field="stations" class="fd-n">Stations</th>
+          <th data-field="volunteer_ff" class="fd-n">Volunteers</th>
+          <th data-field="career_ff" class="fd-n">Career FT</th>
+          <th data-field="incidents_2026" class="fd-n">Incidents 2026</th>
+          <th data-field="months_reported" class="fd-n">Months reported</th>
+          <th data-field="last_call">Last incident</th>
+          <th data-field="status">Status</th>
+        </tr></thead>
+        <tbody data-draw="table"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <details class="fd-details" id="about">
+    <summary>About this data</summary>
+    <p>Department profiles and incidents come from NERIS Public, run by UL's Fire Safety Research Institute with the U.S. Fire Administration. NERIS replaced NFIRS in January 2026, so incident history before 2026 isn't included here.</p>
+    <p>NYS FDIDs come from the NYS DHSES Office of Fire Prevention and Control fire department directory, matched to NERIS by department name. Marbletown and Vly-Atwood appear only in the state directory; Claryville appears only in NERIS.</p>
+    <p>"Months reported" counts the months with at least one incident. A department that reports nothing for a quiet month can look partial, and one with a reporting backlog can catch up later.</p>
+  </details>
+</div>
+
+<script>
+window.FD = {
+  fmt: d3.format(','),
+  n: (v) => (v === null || v === undefined || v === '' || isNaN(+v)) ? null : +v,
+  statusColor: (s) => s === 'Reporting' ? dash.colors[0] : s === 'Partial' ? 'var(--color-warn)' : 'var(--cds-chart-muted)',
+  tip(el) {
+    const t = document.createElement('div');
+    t.className = 'fd-tip'; t.hidden = true; el.appendChild(t);
+    return {
+      show(ev, lines) {
+        t.replaceChildren(...lines.map((l, i) => { const d = document.createElement('div'); if (i === 0) d.className = 'fd-tip-h'; d.textContent = l; return d; }));
+        t.hidden = false;
+        const r = el.getBoundingClientRect();
+        let x = ev.clientX - r.left + 12, y = ev.clientY - r.top + 12;
+        if (x + t.offsetWidth > r.width) x = Math.max(0, ev.clientX - r.left - t.offsetWidth - 12);
+        t.style.left = x + 'px'; t.style.top = y + 'px';
+      },
+      hide() { t.hidden = true; }
+    };
+  },
+  fit(textNode, maxW) {
+    let s = textNode.textContent;
+    while (textNode.getComputedTextLength() > maxW && s.length > 4) { s = s.slice(0, -2); textNode.textContent = s + '…'; }
+  },
+  fail(el, r, what) {
+    el.classList.toggle('dash-skeleton', r.status === 'loading');
+    if (r.status === 'ok') return false;
+    if (r.status === 'error') { const p = document.createElement('div'); p.className = 'fd-err'; p.textContent = what + ' failed to load.'; el.replaceChildren(p); }
+    else el.replaceChildren('—');
+    return true;
+  },
+  // Horizontal bar chart. rows: [{label, v, color, tip:[lines]}]
+  hbars(el, rows, aria, opts = {}) {
+    el.replaceChildren();
+    const W = Math.max(260, el.clientWidth || 600), rowH = opts.rowH || 20;
+    const svg = d3.select(el).append('svg').attr('width', W).attr('role', 'img').attr('aria-label', aria);
+    const maxLabel = W * 0.42;
+    let lw = 0;
+    const probe = svg.append('g');
+    rows.forEach((d) => { const t = probe.append('text').text(d.label); lw = Math.max(lw, Math.min(maxLabel, t.node().getComputedTextLength())); });
+    let vw = 0;
+    rows.forEach((d) => { const t = probe.append('text').attr('class', 'fd-val').text(FD.fmt(d.v)); vw = Math.max(vw, t.node().getComputedTextLength()); });
+    probe.remove();
+    const m = { l: lw + 8, r: vw + 10, t: 2, b: 2 };
+    const H = m.t + m.b + rows.length * rowH;
+    svg.attr('height', H);
+    const x = d3.scaleLinear().domain([0, d3.max(rows, (d) => d.v) || 1]).range([m.l, W - m.r]);
+    const y = d3.scaleBand().domain(rows.map((d, i) => i)).range([m.t, H - m.b]).padding(0.22);
+    const tip = FD.tip(el);
+    const g = svg.selectAll('g.row').data(rows).join('g').attr('class', 'row');
+    g.append('text').attr('x', m.l - 6).attr('y', (d, i) => y(i) + y.bandwidth() / 2).attr('dy', '0.35em').attr('text-anchor', 'end')
+      .text((d) => d.label).each(function () { FD.fit(this, maxLabel); });
+    g.append('rect').attr('x', m.l).attr('y', (d, i) => y(i)).attr('height', y.bandwidth())
+      .attr('width', (d) => Math.max(d.v > 0 ? 1 : 0, x(d.v) - m.l)).attr('rx', 2).style('fill', (d) => d.color);
+    g.append('text').attr('class', 'fd-val').attr('x', (d) => x(d.v) + 4).attr('y', (d, i) => y(i) + y.bandwidth() / 2).attr('dy', '0.35em').text((d) => FD.fmt(d.v));
+    g.append('rect').attr('x', 0).attr('width', W).attr('y', (d, i) => y(i)).attr('height', y.bandwidth()).style('fill', 'transparent')
+      .on('pointermove', (ev, d) => tip.show(ev, d.tip)).on('pointerleave', () => tip.hide());
+  }
+};
+document.querySelectorAll('[data-sw="primary"]').forEach((e) => { e.style.background = dash.colors[0]; });
+</script>
+
+<script>
+dash.calc('ulster_kpis', {
+  inputs: ['ulster_depts'],
+  title: 'Ulster County totals',
+  description: 'Totals across all Ulster County departments in NERIS, and the busiest department.',
+  fn: (depts) => {
+    const num = (v) => +v || 0;
+    const incidents = depts.reduce((s, d) => s + num(d.incidents_2026), 0);
+    const top = depts.reduce((a, d) => (!a || num(d.incidents_2026) > num(a.incidents_2026)) ? d : a, null) || {};
+    return [{
+      departments: depts.length,
+      incidents,
+      reporting: depts.filter((d) => num(d.incidents_2026) > 0).length,
+      full_year: depts.filter((d) => d.status === 'Reporting').length,
+      volunteers: depts.reduce((s, d) => s + num(d.volunteer_ff), 0),
+      career: depts.reduce((s, d) => s + num(d.career_ff), 0),
+      top_department: top.department ?? null,
+      top_share_pct: incidents ? Math.round(100 * num(top.incidents_2026) / incidents) : 0
+    }];
+  }
+});
+
+dash.calc('ny_vs_us', {
+  inputs: ['us_states'],
+  title: 'New York vs other states',
+  description: "New York's rank among states by 2026 NERIS incidents, with its incident and department counts.",
+  fn: (states) => {
+    const num = (v) => +v || 0;
+    const sorted = [...states].sort((a, b) => num(b.incidents_2026_ytd) - num(a.incidents_2026_ytd));
+    const i = sorted.findIndex((d) => d.state === 'NY');
+    const ny = sorted[i] || {};
+    return [{ ny_rank: i + 1, ny_incidents: num(ny.incidents_2026_ytd), ny_departments: num(ny.departments), states: sorted.length }];
+  }
+});
+
+const fdText = (name, src, field, f) => dash.draw(name, (el) => {
+  const r = dash.data(src);
+  el.classList.toggle('dash-skeleton', r.status === 'loading');
+  const row = r.status === 'ok' && r.data && r.data[0];
+  el.textContent = row && row[field] !== null && row[field] !== undefined ? f(row[field]) : '—';
+});
+const c = (v) => FD.fmt(v);
+fdText('k-deps', 'ulster_kpis', 'departments', c);
+fdText('k-deps2', 'ulster_kpis', 'departments', c);
+fdText('k-inc', 'ulster_kpis', 'incidents', c);
+fdText('k-inc2', 'ulster_kpis', 'incidents', c);
+fdText('k-rep', 'ulster_kpis', 'reporting', c);
+fdText('k-rep2', 'ulster_kpis', 'reporting', c);
+fdText('k-full', 'ulster_kpis', 'full_year', c);
+fdText('k-vol', 'ulster_kpis', 'volunteers', c);
+fdText('k-car', 'ulster_kpis', 'career', c);
+fdText('k-top', 'ulster_kpis', 'top_department', (v) => v);
+fdText('k-topshare', 'ulster_kpis', 'top_share_pct', (v) => v + '%');
+fdText('ny-rank', 'ny_vs_us', 'ny_rank', (v) => '#' + v);
+fdText('ny-inc', 'ny_vs_us', 'ny_incidents', c);
+fdText('ny-deps', 'ny_vs_us', 'ny_departments', c);
+
+dash.draw('window', (el) => {
+  const r = dash.data('ulster_monthly');
+  if (r.status !== 'ok' || !r.data.length) { el.textContent = '—'; return; }
+  const ms = [...new Set(r.data.map((d) => d.month))].sort();
+  const f = d3.utcFormat('%B %Y'), p = (m) => new Date(m + '-01T00:00:00Z');
+  el.textContent = f(p(ms[0])) + ' – ' + f(p(ms[ms.length - 1]));
+});
+
+dash.draw('dept-bars', (el) => {
+  const r = dash.data('ulster_depts');
+  if (FD.fail(el, r, 'Department data')) return;
+  const rows = r.data.map((d) => ({
+    label: d.department, v: FD.n(d.incidents_2026) || 0, color: FD.statusColor(d.status),
+    tip: [d.department, FD.fmt(FD.n(d.incidents_2026) || 0) + ' incidents', (d.months_reported ?? 0) + ' months with incidents', 'Last incident ' + (d.last_call || 'none')]
+  })).sort((a, b) => b.v - a.v);
+  FD.hbars(el, rows, 'Bar chart of 2026 incidents for each Ulster County fire department', { rowH: 18 });
+});
+
+dash.draw('types', (el) => {
+  const r = dash.data('ulster_types');
+  if (FD.fail(el, r, 'Incident type data')) return;
+  const total = r.data.reduce((s, d) => s + (+d.incidents || 0), 0);
+  const rows = r.data.map((d) => ({
+    label: d.category, v: +d.incidents || 0, color: dash.colors[0],
+    tip: [d.category, FD.fmt(+d.incidents || 0) + ' incidents', d3.format('.0%')(total ? (+d.incidents || 0) / total : 0) + ' of all']
+  })).sort((a, b) => b.v - a.v);
+  FD.hbars(el, rows, 'Bar chart of Ulster County incidents by category', { rowH: 24 });
+});
+
+dash.draw('states', (el) => {
+  const r = dash.data('us_states');
+  if (FD.fail(el, r, 'State data')) return;
+  const rows = r.data.map((d) => ({
+    label: d.state_name, v: FD.n(d.incidents_2026_ytd) || 0,
+    color: d.state === 'NY' ? dash.colors[0] : 'var(--cds-chart-muted)',
+    tip: [d.state_name, FD.fmt(FD.n(d.incidents_2026_ytd) || 0) + ' incidents', FD.fmt(FD.n(d.departments) || 0) + ' departments in NERIS']
+  })).sort((a, b) => b.v - a.v).slice(0, 15);
+  FD.hbars(el, rows, 'Bar chart of the 15 states with the most NERIS incidents in 2026, New York highlighted', { rowH: 20 });
+});
+
+dash.draw('coverage', (el) => {
+  const rm = dash.data('ulster_monthly'), rd = dash.data('ulster_depts');
+  if (FD.fail(el, rm.status !== 'ok' ? rm : rd, 'Monthly data')) return;
+  el.replaceChildren();
+  const months = [...new Set(rm.data.map((d) => d.month))].sort();
+  const depts = [...rd.data].sort((a, b) => (FD.n(b.incidents_2026) || 0) - (FD.n(a.incidents_2026) || 0)).map((d) => d.department);
+  const val = new Map(rm.data.map((d) => [d.department + '|' + d.month, +d.incidents || 0]));
+  const max = d3.max(rm.data, (d) => +d.incidents || 0) || 1;
+  const W = Math.max(260, el.clientWidth || 600);
+  const svg = d3.select(el).append('svg').attr('width', W).attr('role', 'img').attr('aria-label', 'Grid of incidents per month for each Ulster County department');
+  const maxLabel = W * 0.42;
+  let lw = 0;
+  const probe = svg.append('g');
+  depts.forEach((d) => { const t = probe.append('text').text(d); lw = Math.max(lw, Math.min(maxLabel, t.node().getComputedTextLength())); });
+  probe.remove();
+  const m = { l: lw + 8, r: 2, t: 18, b: 2 };
+  const cw = Math.min(34, (W - m.l - m.r) / months.length), ch = 16;
+  const H = m.t + m.b + depts.length * ch;
+  svg.attr('height', H);
+  const mf = d3.utcFormat('%b');
+  svg.append('g').selectAll('text').data(months).join('text')
+    .attr('x', (d, i) => m.l + i * cw + cw / 2).attr('y', 12).attr('text-anchor', 'middle')
+    .text((d) => cw >= 22 ? mf(new Date(d + '-01T00:00:00Z')) : mf(new Date(d + '-01T00:00:00Z'))[0]);
+  const tip = FD.tip(el);
+  const rows = svg.append('g').selectAll('g').data(depts).join('g').attr('transform', (d, i) => `translate(0,${m.t + i * ch})`);
+  rows.append('text').attr('x', m.l - 6).attr('y', ch / 2).attr('dy', '0.35em').attr('text-anchor', 'end').text((d) => d).each(function () { FD.fit(this, maxLabel); });
+  rows.each(function (dept) {
+    d3.select(this).selectAll('rect').data(months).join('rect')
+      .attr('x', (mo, i) => m.l + i * cw + 1).attr('y', 1).attr('width', cw - 2).attr('height', ch - 2).attr('rx', 2)
+      .each(function (mo) {
+        const v = val.get(dept + '|' + mo) || 0;
+        const s = d3.select(this);
+        if (v > 0) s.style('fill', dash.colors[0]).style('fill-opacity', 0.2 + 0.8 * Math.sqrt(v / max));
+        else s.style('fill', 'none').style('stroke', 'var(--color-border-line)');
+      })
+      .on('pointermove', (ev, mo) => tip.show(ev, [dept, d3.utcFormat('%B %Y')(new Date(mo + '-01T00:00:00Z')), FD.fmt(val.get(dept + '|' + mo) || 0) + ' incidents']))
+      .on('pointerleave', () => tip.hide());
+  });
+});
+
+dash.draw('table', (tb) => {
+  const r = dash.data('ulster_depts');
+  tb.replaceChildren();
+  if (r.status !== 'ok') {
+    const tr = document.createElement('tr'), td = document.createElement('td');
+    td.colSpan = 10; td.textContent = r.status === 'error' ? 'Department data failed to load.' : '—';
+    tr.appendChild(td); tb.appendChild(tr); return;
+  }
+  const rows = [...r.data].sort((a, b) => (FD.n(b.incidents_2026) || 0) - (FD.n(a.incidents_2026) || 0) || a.department.localeCompare(b.department));
+  const cols = ['department', 'nys_fdid', 'type', 'stations', 'volunteer_ff', 'career_ff', 'incidents_2026', 'months_reported', 'last_call', 'status'];
+  const numeric = new Set(['stations', 'volunteer_ff', 'career_ff', 'incidents_2026', 'months_reported']);
+  for (const d of rows) {
+    const tr = document.createElement('tr');
+    for (const k of cols) {
+      const td = document.createElement('td');
+      if (numeric.has(k)) { td.className = 'fd-n'; const v = FD.n(d[k]); td.textContent = v === null ? '—' : FD.fmt(v); }
+      else if (k === 'status') { const sw = document.createElement('i'); sw.className = 'fd-sw'; sw.style.background = FD.statusColor(d.status); td.append(sw, d.status ?? '—'); }
+      else td.textContent = d[k] ?? '—';
+      tr.appendChild(td);
+    }
+    tb.appendChild(tr);
+  }
+});
+</script>

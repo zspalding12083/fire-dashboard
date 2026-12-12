@@ -1,0 +1,576 @@
+"""SQLite storage and the refresh job.
+
+States are loaded only once someone picks them (on the settings page, or `load-state` on the command
+line); after that the nightly refresh keeps every loaded state current. Each state's incidents live in
+their own table (inc_36 for New York), so a state can be replaced without touching the others.
+
+A state refresh downloads its department data into memory and streams its incidents into a staging
+table; only when everything has arrived (and the incident total matches NERIS's own count) are the
+live rows replaced, in one transaction. A failed refresh leaves the previous data in place.
+"""
+import contextlib
+import datetime as dt
+import fcntl
+import json
+import os
+import re
+import sqlite3
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from importlib import resources
+
+from . import geo, sources
+
+WORKERS = 3                    # parallel incident downloads; keep it polite
+SCHEMA_VERSION = 3
+
+STATES = {  # abbreviation -> (FIPS, name). NERIS dept id = FD + state FIPS (2) + county FIPS (3) + 3 digits
+    "AL": ("01", "Alabama"), "AK": ("02", "Alaska"), "AZ": ("04", "Arizona"), "AR": ("05", "Arkansas"),
+    "CA": ("06", "California"), "CO": ("08", "Colorado"), "CT": ("09", "Connecticut"), "DE": ("10", "Delaware"),
+    "DC": ("11", "District of Columbia"), "FL": ("12", "Florida"), "GA": ("13", "Georgia"), "HI": ("15", "Hawaii"),
+    "ID": ("16", "Idaho"), "IL": ("17", "Illinois"), "IN": ("18", "Indiana"), "IA": ("19", "Iowa"),
+    "KS": ("20", "Kansas"), "KY": ("21", "Kentucky"), "LA": ("22", "Louisiana"), "ME": ("23", "Maine"),
+    "MD": ("24", "Maryland"), "MA": ("25", "Massachusetts"), "MI": ("26", "Michigan"), "MN": ("27", "Minnesota"),
+    "MS": ("28", "Mississippi"), "MO": ("29", "Missouri"), "MT": ("30", "Montana"), "NE": ("31", "Nebraska"),
+    "NV": ("32", "Nevada"), "NH": ("33", "New Hampshire"), "NJ": ("34", "New Jersey"), "NM": ("35", "New Mexico"),
+    "NY": ("36", "New York"), "NC": ("37", "North Carolina"), "ND": ("38", "North Dakota"), "OH": ("39", "Ohio"),
+    "OK": ("40", "Oklahoma"), "OR": ("41", "Oregon"), "PA": ("42", "Pennsylvania"), "RI": ("44", "Rhode Island"),
+    "SC": ("45", "South Carolina"), "SD": ("46", "South Dakota"), "TN": ("47", "Tennessee"), "TX": ("48", "Texas"),
+    "UT": ("49", "Utah"), "VT": ("50", "Vermont"), "VA": ("51", "Virginia"), "WA": ("53", "Washington"),
+    "WV": ("54", "West Virginia"), "WI": ("55", "Wisconsin"), "WY": ("56", "Wyoming"),
+    "AS": ("60", "American Samoa"), "GU": ("66", "Guam"), "MP": ("69", "Northern Mariana Islands"),
+    "PR": ("72", "Puerto Rico"), "VI": ("78", "U.S. Virgin Islands"),
+}
+STATE_NAMES = {k: v[1] for k, v in STATES.items()}
+BY_FIPS = {v[0]: k for k, v in STATES.items()}
+# Census county names by state FIPS then county FIPS (TIGERweb, 2026), plus Connecticut's pre-2022
+# counties, which some NERIS ids still use.
+COUNTIES = json.loads(resources.files("firedash").joinpath("counties.json").read_text())
+COUNTIES["09"].update({"001": "Fairfield County", "003": "Hartford County", "005": "Litchfield County",
+                       "007": "Middlesex County", "009": "New Haven County", "011": "New London County",
+                       "013": "Tolland County", "015": "Windham County"})
+
+
+def prefix_of(state):
+    return "FD" + STATES[state][0]
+
+
+def id_range(state):
+    """(lo, hi) so that lo <= neris_id < hi selects one state's ids with an index."""
+    f = STATES[state][0]
+    return "FD" + f, "FD" + f"{int(f) + 1:02d}"
+
+
+def inc_table(state):
+    return "inc_" + STATES[state][0]
+
+
+def county_name(fips5):
+    return COUNTIES.get(fips5[:2], {}).get(fips5[2:5])
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS departments (
+  neris_id TEXT PRIMARY KEY, state TEXT, county TEXT, name TEXT, department_type TEXT,
+  address TEXT, city TEXT, zip TEXT, time_zone TEXT, website TEXT,
+  firefighters_volunteer INTEGER, firefighters_career_ft INTEGER, firefighters_career_pt INTEGER,
+  population_protected INTEGER, station_count INTEGER, unit_count INTEGER,
+  nys_fdid TEXT, nfirs_fdid TEXT, lon REAL, lat REAL, muni TEXT
+);
+CREATE TABLE IF NOT EXISTS nys_directory (
+  fdid TEXT PRIMARY KEY, name TEXT, city TEXT, county TEXT
+);
+CREATE TABLE IF NOT EXISTS stations (
+  neris_id TEXT PRIMARY KEY, department_neris_id TEXT, station_name TEXT,
+  address TEXT, city TEXT, unit_count INTEGER, lon REAL, lat REAL, muni TEXT
+);
+CREATE INDEX IF NOT EXISTS stations_dept ON stations(department_neris_id);
+-- Census county subdivisions (towns, cities, townships); departments and stations get the one
+-- their location falls in
+CREATE TABLE IF NOT EXISTS municipalities (
+  geoid TEXT PRIMARY KEY, state TEXT, county TEXT, name TEXT, label TEXT
+);
+CREATE TABLE IF NOT EXISTS units (
+  neris_id TEXT PRIMARY KEY, department_neris_id TEXT, station_neris_id TEXT, type TEXT
+);
+CREATE INDEX IF NOT EXISTS units_dept ON units(department_neris_id);
+CREATE TABLE IF NOT EXISTS dept_month (
+  neris_id_dept TEXT, month TEXT, type_top TEXT, n INTEGER,
+  dur_sum INTEGER, dur_n INTEGER, units_sum INTEGER,
+  aid_given INTEGER, aid_received INTEGER
+);
+CREATE INDEX IF NOT EXISTS dept_month_dept ON dept_month(neris_id_dept);
+CREATE TABLE IF NOT EXISTS states (
+  state TEXT PRIMARY KEY, state_name TEXT, departments INTEGER, volunteer INTEGER,
+  career INTEGER, combination INTEGER, incidents INTEGER
+);
+CREATE TABLE IF NOT EXISTS loaded_states (
+  state TEXT PRIMARY KEY, status TEXT, requested TEXT, loaded TEXT, message TEXT,
+  departments INTEGER, incidents INTEGER
+);
+CREATE TABLE IF NOT EXISTS refresh_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, started TEXT, finished TEXT, ok INTEGER,
+  counts TEXT, message TEXT, state TEXT
+);
+CREATE TABLE IF NOT EXISTS nfirs_done (
+  file TEXT, size INTEGER, state TEXT, imported TEXT, years TEXT, rows INTEGER,
+  PRIMARY KEY (file, size, state)
+);
+CREATE TABLE IF NOT EXISTS nfirs_fd (
+  state TEXT, fdid TEXT, name TEXT, city TEXT, zip TEXT, county TEXT,
+  stations INTEGER, paid_ff INTEGER, vol_ff INTEGER, year INTEGER,
+  PRIMARY KEY (state, fdid)
+);
+CREATE TABLE IF NOT EXISTS nfirs_month (
+  state TEXT, fdid TEXT, month TEXT, cat TEXT, n INTEGER, resp_sum INTEGER, resp_n INTEGER
+);
+CREATE INDEX IF NOT EXISTS nfirs_month_fd ON nfirs_month(state, fdid);
+CREATE TABLE IF NOT EXISTS nfirs_type (
+  state TEXT, fdid TEXT, year INTEGER, inc_type TEXT, n INTEGER
+);
+CREATE INDEX IF NOT EXISTS nfirs_type_fd ON nfirs_type(state, fdid);
+-- nfirs_month added up by year: the history charts read this (46 years of months is millions of rows)
+CREATE TABLE IF NOT EXISTS nfirs_year (
+  state TEXT, fdid TEXT, year INTEGER, cat TEXT, n INTEGER, resp_sum INTEGER, resp_n INTEGER
+);
+CREATE INDEX IF NOT EXISTS nfirs_year_fd ON nfirs_year(state, fdid);
+CREATE INDEX IF NOT EXISTS nfirs_year_sy ON nfirs_year(state, year);
+CREATE TABLE IF NOT EXISTS nfirs_codes (
+  field TEXT, code TEXT, descr TEXT, PRIMARY KEY (field, code)
+);
+"""
+
+INC_COLS = """(
+  neris_id_incident TEXT, neris_id_dept TEXT, call_local TEXT,
+  type_1 TEXT, type_top TEXT, type_1_primary INTEGER,
+  duration INTEGER, units INTEGER, aid_direction TEXT, nonfd_aid TEXT,
+  location_use TEXT, actions TEXT, building_damage TEXT, smoke_alarm TEXT,
+  displaced INTEGER, zip TEXT
+)"""
+
+# NERIS name -> NYS FDID where the name match fails (Ulster reconciliation, 2026-12-11)
+FDID_OVERRIDES = {
+    "Ulster Fire District 1 (Spring Lake Fire Department)": "56045",
+    "Ulster Hose Company 5": "56044",
+    "Big Indian-Oliverea Fire Department": "56002",
+    "Olive Fire Department": "56030",
+}
+_STOP = {"fire", "department", "dept", "dep", "company", "co", "district", "dist", "volunteer", "vol", "inc",
+         "hose", "no", "fd", "vfd", "the", "of", "1", "5", "#1", "protection", "fpd", "and", "rescue", "squad",
+         "corp", "corporation", "association", "assn", "city", "town", "township", "twp", "village", "borough"}
+
+
+def name_key(x):
+    x = (x or "").lower().replace("mount ", "mt ").replace("saint ", "st ").replace("-", " ")
+    return " ".join(t for t in re.sub(r"[^a-z0-9 ]", " ", x).split() if t not in _STOP)
+
+
+def _county_key(x):
+    return re.sub(r"[^a-z]", "", (x or "").lower().replace("saint", "st").replace("county", ""))
+
+
+def connect(path):
+    db = sqlite3.connect(path, timeout=120)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")   # the page can read while a refresh writes
+    v = db.execute("PRAGMA user_version").fetchone()[0]
+    if v == 2:
+        _migrate_v2(db)
+    elif v < SCHEMA_VERSION:
+        for t in ("departments", "nys_directory", "stations", "units", "incidents", "dept_month", "states"):
+            db.execute(f"DROP TABLE IF EXISTS {t}")
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    for t in ("departments", "stations"):   # columns added after a database was created
+        have = {r[1] for r in db.execute(f"PRAGMA table_info({t})")}
+        for col, typ in (("lon", "REAL"), ("lat", "REAL"), ("muni", "TEXT")):
+            if have and col not in have:
+                db.execute(f"ALTER TABLE {t} ADD COLUMN {col} {typ}")
+    db.executescript(SCHEMA)
+    db.execute("CREATE INDEX IF NOT EXISTS departments_muni ON departments(muni)")
+    db.execute("CREATE INDEX IF NOT EXISTS stations_muni ON stations(muni)")
+    if (db.execute("SELECT 1 FROM nfirs_month LIMIT 1").fetchone()
+            and not db.execute("SELECT 1 FROM nfirs_year LIMIT 1").fetchone()):
+        with db:   # one-time fill for databases imported before nfirs_year existed
+            rebuild_nfirs_year(db)
+    return db
+
+
+def rebuild_nfirs_year(db, state=None, years=None):
+    """Recompute nfirs_year from nfirs_month: everything, one state, or some years of one state.
+    Call inside a transaction."""
+    where, args = [], []
+    if state:
+        where.append("state=?"); args.append(state)
+    if years:
+        where.append(f"CAST(substr(month,1,4) AS INTEGER) IN ({','.join('?' * len(years))})"); args += list(years)
+    w = ("WHERE " + " AND ".join(where)) if where else ""
+    db.execute(f"DELETE FROM nfirs_year {w.replace('CAST(substr(month,1,4) AS INTEGER)', 'year')}", args)
+    db.execute(f"""INSERT INTO nfirs_year SELECT state, fdid, CAST(substr(month,1,4) AS INTEGER), cat,
+                    sum(n), sum(resp_sum), sum(resp_n) FROM nfirs_month {w} GROUP BY 1,2,3,4""", args)
+
+
+def _migrate_v2(db):
+    """v2 held New York only: keep its data, as the first loaded state."""
+    with db:
+        cols = [r[1] for r in db.execute("PRAGMA table_info(refresh_log)")]
+        if cols and "state" not in cols:
+            db.execute("ALTER TABLE refresh_log ADD COLUMN state TEXT")
+            db.execute("UPDATE refresh_log SET state='NY'")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='incidents'").fetchone():
+            db.execute("DROP INDEX IF EXISTS incidents_dept")
+            db.execute("ALTER TABLE incidents RENAME TO inc_36")
+            db.execute("CREATE INDEX IF NOT EXISTS inc_36_dept ON inc_36(neris_id_dept, call_local)")
+        db.execute("ALTER TABLE departments RENAME TO departments_v2")
+        db.execute("ALTER TABLE nys_directory RENAME TO nys_directory_v2")
+        db.executescript(SCHEMA)
+        db.execute("""INSERT INTO departments SELECT neris_id, 'NY', '36' || county_fips, name, department_type,
+                      address, city, NULL, 'AMERICA NEW YORK', website, firefighters_volunteer,
+                      firefighters_career_ft, firefighters_career_pt, population_protected, station_count,
+                      unit_count, nys_fdid, NULL FROM departments_v2""")
+        db.execute("""INSERT INTO nys_directory SELECT fdid, name, city,
+                      CASE WHEN county_fips IS NULL THEN NULL ELSE '36' || county_fips END FROM nys_directory_v2""")
+        db.execute("DROP TABLE departments_v2")
+        db.execute("DROP TABLE nys_directory_v2")
+        last = db.execute("SELECT finished, counts FROM refresh_log WHERE ok=1 ORDER BY id DESC LIMIT 1").fetchone()
+        if last:
+            c = json.loads(last["counts"] or "{}")
+            db.execute("INSERT OR REPLACE INTO loaded_states VALUES ('NY','ok',?,?,'ok',?,?)",
+                       (last["finished"], last["finished"], c.get("departments"), c.get("incidents")))
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+
+@contextlib.contextmanager
+def write_lock(db_path):
+    """One writer at a time across processes (the nightly timer and loads started from the page)."""
+    with open(db_path + ".lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def _int(v):
+    try:
+        return None if v is None or v == "" else int(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def _now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+# ---- time zones: NERIS writes them as "AMERICA NEW YORK", "US EASTERN", ...
+_ZONES = {}
+
+
+def zone(name):
+    """NERIS time zone text -> ZoneInfo (falls back to US Eastern)."""
+    from zoneinfo import ZoneInfo, available_timezones
+    if not _ZONES:
+        for z in available_timezones():
+            _ZONES[re.sub(r"[/_\-]", " ", z).upper()] = z
+    key = re.sub(r"[/_\-]", " ", (name or "").upper()).strip()
+    return ZoneInfo(_ZONES.get(key) or "America/New_York")
+
+
+def _local(ms, tz):
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).astimezone(tz).isoformat(timespec="minutes")
+
+
+def _incident_row(i, tz):
+    t1 = i.get("type_1") or ""
+    dur = _int(i.get("duration"))
+    zip_ = re.search(r"\b(\d{5})\b", i.get("civic_location") or "")
+    acts = [a.strip() for a in (i.get("action_and_tactics") or "").split(",") if a.strip()]
+    return (
+        i.get("neris_id_incident"), i.get("neris_id_dept"), _local(i["call_create"], tz),
+        t1, t1.split("||")[0] or None, 1 if str(i.get("type_1_primary")) == "True" else 0,
+        dur if dur and dur > 0 else None, _int(i.get("unit_response_count")),
+        i.get("aid_direction"), i.get("nonfd_aid") or None,
+        i.get("type_location_use") or None, ",".join(dict.fromkeys(acts)) or None,
+        i.get("building_damage") or None, i.get("smoke_alarm_present") or None,
+        _int(i.get("displacement_count")), zip_.group(1) if zip_ else None,
+    )
+
+
+# ---- national rollups (cheap server-side counts) ----
+def refresh_rollups(db, log=print):
+    log("fetching national counts ...")
+    inc, deps = sources.incidents_by_state(), sources.departments_by_state_type()
+    name_to_abbr = {v: k for k, v in STATE_NAMES.items()}
+    blank = lambda: {"departments": 0, "VOLUNTEER": 0, "CAREER": 0, "COMBINATION": 0, "incidents": 0}
+    st = {}
+    for r in deps:
+        if r.get("state"):
+            e = st.setdefault(r["state"], blank())
+            e["departments"] += r["n"]
+            if r.get("department_type") in e:
+                e[r["department_type"]] += r["n"]
+    for r in inc:
+        s = name_to_abbr.get(r.get("department_state"))
+        if s:
+            st.setdefault(s, blank())["incidents"] += r["n"]
+    if not st:
+        raise RuntimeError("NERIS returned no state counts")
+    with db:
+        db.execute("DELETE FROM states")
+        db.executemany("INSERT INTO states VALUES (?,?,?,?,?,?,?)", [(
+            s, STATE_NAMES.get(s, s), e["departments"], e["VOLUNTEER"], e["CAREER"], e["COMBINATION"], e["incidents"],
+        ) for s, e in st.items()])
+    return {s: e["incidents"] for s, e in st.items()}
+
+
+def expected_incidents(db, state):
+    r = db.execute("SELECT incidents FROM states WHERE state=?", (state,)).fetchone()
+    return r[0] if r else None
+
+
+# ---- one state ----
+def fetch_small(state, log):
+    p = prefix_of(state)
+    out = {}
+    jobs = [("departments", lambda: sources.departments(p)), ("stations", lambda: sources.stations(p)),
+            ("units", lambda: sources.units(p)),
+            ("municipalities", lambda: sources.municipalities(STATES[state][0]))]
+    if state == "NY":
+        jobs.append(("nys_directory", sources.nys_directory))
+    for name, fn in jobs:
+        log(f"{state}: fetching {name} ...")
+        out[name] = fn()
+        log(f"  {len(out[name])} rows")
+    return out
+
+
+def stage_incidents(db, state, tz_of, default_tz, log):
+    """Download the state's incidents into a staging table. Returns the row count."""
+    stage = inc_table(state) + "_new"
+    db.execute(f"DROP TABLE IF EXISTS {stage}")
+    db.execute(f"CREATE TABLE {stage} {INC_COLS}")
+    chunks = sources.incident_chunks(STATE_NAMES[state])
+    log(f"{state}: fetching incidents: {len(chunks)} pages ...")
+    n, t0 = 0, time.time()
+    sql = f"INSERT INTO {stage} VALUES (" + ",".join("?" * 16) + ")"
+    with ThreadPoolExecutor(WORKERS) as ex:
+        for k, rows in enumerate(ex.map(lambda c: sources.incident_chunk(c[0], c[1], STATE_NAMES[state]), chunks), 1):
+            db.executemany(sql, [_incident_row(r, tz_of.get(r.get("neris_id_dept"), default_tz))
+                                 for r in rows if r.get("call_create")])
+            n += len(rows)
+            if k % 100 == 0 or k == len(chunks):
+                db.commit()
+                log(f"  {k}/{len(chunks)} pages, {n} rows, {time.time() - t0:.0f} s")
+    db.commit()
+    return n
+
+
+def _nys_fdids(raw):
+    """NYS directory rows -> (rows for the table, function giving a NERIS department its FDID)."""
+    by_name = {_county_key(v): "36" + k for k, v in COUNTIES["36"].items()}
+    nys = [(r["Fire Department Code"], r["Fire Department Name"], r.get("City"),
+            by_name.get(_county_key(r.get("County Name")))) for r in raw]
+    by_county = {(c, name_key(nm)): code for code, nm, _, c in nys}
+    statewide = {}
+    for code, nm, _, c in nys:
+        statewide.setdefault(name_key(nm), []).append(code)
+
+    def fdid(d):
+        if d.get("name") in FDID_OVERRIDES:
+            return FDID_OVERRIDES[d["name"]]
+        k = name_key(d.get("name"))
+        return by_county.get((d["neris_id"][2:7], k)) or (statewide[k][0] if len(statewide.get(k, [])) == 1 else None)
+    return nys, fdid
+
+
+def write_state(db, state, raw):
+    lo, hi = id_range(state)
+    tbl = inc_table(state)
+    nys, fdid = _nys_fdids(raw["nys_directory"]) if state == "NY" else ([], lambda d: None)
+    munis = raw.get("municipalities") or []
+    where = geo.Locator([(a["GEOID"], rings) for a, rings in munis])
+    with db:
+        if munis:
+            db.execute("DELETE FROM municipalities WHERE state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO municipalities VALUES (?,?,?,?,?)", [
+                (a["GEOID"], state, a["GEOID"][:5], a["NAME"], geo.label(a["NAME"])) for a, _ in munis])
+        db.execute("DELETE FROM departments WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
+        db.execute("DELETE FROM stations WHERE department_neris_id >= ? AND department_neris_id < ?", (lo, hi))
+        db.execute("DELETE FROM units WHERE department_neris_id >= ? AND department_neris_id < ?", (lo, hi))
+        db.execute("DELETE FROM dept_month WHERE neris_id_dept >= ? AND neris_id_dept < ?", (lo, hi))
+        if state == "NY":
+            db.execute("DELETE FROM nys_directory")
+            db.executemany("INSERT OR REPLACE INTO nys_directory VALUES (?,?,?,?)", nys)
+        db.executemany("INSERT OR REPLACE INTO departments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(
+            d["neris_id"], state, d["neris_id"][2:7], d.get("name"), d.get("department_type"),
+            d.get("address_line_1"), d.get("city"), (d.get("zip_code") or "")[:5] or None, d.get("time_zone"),
+            d.get("website"), _int(d.get("firefighters_volunteer")), _int(d.get("firefighters_career_ft")),
+            _int(d.get("firefighters_career_pt")), _int(d.get("population_protected")),
+            _int(d.get("station_count")), _int(d.get("unit_count")), fdid(d), None,
+            d.get("_lon"), d.get("_lat"), where.find(d.get("_lon"), d.get("_lat")),
+        ) for d in raw["departments"] if d.get("neris_id")])
+        db.executemany("INSERT OR REPLACE INTO stations VALUES (?,?,?,?,?,?,?,?,?)", [(
+            s["neris_id"], s.get("department_neris_id"), s.get("station_name"),
+            " ".join(x for x in (s.get("address_line_1"), s.get("address_line_2")) if x),
+            s.get("city"), _int(s.get("unit_count")),
+            s.get("_lon"), s.get("_lat"), where.find(s.get("_lon"), s.get("_lat")),
+        ) for s in raw["stations"] if s.get("neris_id")])
+        db.executemany("INSERT OR REPLACE INTO units VALUES (?,?,?,?)", [(
+            u["neris_id"], u.get("department_neris_id"), u.get("station_neris_id"), u.get("type"),
+        ) for u in raw["units"] if u.get("neris_id")])
+        # a department without a usable location goes where most of its stations are
+        db.execute("""UPDATE departments SET muni = (
+                          SELECT s.muni FROM stations s WHERE s.department_neris_id = departments.neris_id
+                          AND s.muni IS NOT NULL GROUP BY s.muni ORDER BY count(*) DESC LIMIT 1)
+                      WHERE muni IS NULL AND neris_id >= ? AND neris_id < ?""", (lo, hi))
+        # swap in the staged incidents and rebuild the monthly summary
+        db.execute(f"DROP TABLE IF EXISTS {tbl}")
+        db.execute(f"ALTER TABLE {tbl}_new RENAME TO {tbl}")
+        db.execute(f"CREATE INDEX IF NOT EXISTS {tbl}_dept ON {tbl}(neris_id_dept, call_local)")
+        db.execute(f"""INSERT INTO dept_month
+            SELECT neris_id_dept, substr(call_local,1,7), type_top, count(*),
+                   sum(duration), count(duration), sum(units),
+                   sum(aid_direction IN ('GIVEN','BOTH')), sum(aid_direction IN ('RECEIVED','BOTH'))
+            FROM {tbl} GROUP BY 1,2,3""")
+    match_nfirs(db, state)
+
+
+def match_nfirs(db, state):
+    """Give each NERIS department its NFIRS FDID: NY by its NYS FDID (the same code), elsewhere by name
+    within the county, then by a name unique in the state, then by name and city."""
+    fds = [dict(r) for r in db.execute("SELECT fdid, name, city, county FROM nfirs_fd WHERE state=?", (state,))]
+    if not fds:
+        return 0
+    have = {f["fdid"] for f in fds}
+    by_county, by_name, by_city = {}, {}, {}
+    for f in fds:
+        k = name_key(f["name"])
+        if not k:
+            continue
+        by_county.setdefault((f["county"], k), []).append(f["fdid"])
+        by_name.setdefault(k, []).append(f["fdid"])
+        by_city.setdefault((k, (f["city"] or "").upper()), []).append(f["fdid"])
+    one = lambda xs: xs[0] if xs and len(xs) == 1 else None
+    depts = [dict(r) for r in db.execute("SELECT neris_id, name, city, county, nys_fdid FROM departments "
+                                         "WHERE state=?", (state,))]
+    got = {d["neris_id"]: d["nys_fdid"] for d in depts if d["nys_fdid"] in have}   # NY: same code
+    used = set(got.values())
+    for d in depts:   # then by name; an FDID goes to one department only
+        k = name_key(d["name"])
+        if d["neris_id"] in got or not k:
+            continue
+        f = (one(by_county.get((d["county"][2:], k))) or one(by_name.get(k))
+             or one(by_city.get((k, (d["city"] or "").upper()))))
+        if f and f not in used:
+            got[d["neris_id"]] = f
+            used.add(f)
+    out = [(got.get(d["neris_id"]), d["neris_id"]) for d in depts]
+    with db:
+        db.executemany("UPDATE departments SET nfirs_fdid=? WHERE neris_id=?", out)
+    return sum(1 for f, _ in out if f)
+
+
+def refresh_state(db, state, log=print):
+    started = _now()
+    with db:
+        db.execute("INSERT INTO loaded_states (state, status, requested) VALUES (?, 'loading', ?) "
+                   "ON CONFLICT(state) DO UPDATE SET status=CASE WHEN status='ok' THEN 'ok' ELSE 'loading' END",
+                   (state, started))
+    try:
+        if expected_incidents(db, state) is None:
+            refresh_rollups(db, log)
+        raw = fetch_small(state, log)
+        if not raw["departments"]:
+            raise RuntimeError(f"NERIS returned no departments for {STATE_NAMES[state]}")
+        zones = {}
+        tz_of = {}
+        for d in raw["departments"]:
+            z = d.get("time_zone") or ""
+            zones.setdefault(z, zone(z))
+            tz_of[d["neris_id"]] = zones[z]
+        common = max(zones, key=lambda z: sum(1 for d in raw["departments"] if (d.get("time_zone") or "") == z))
+        n = stage_incidents(db, state, tz_of, zones[common], log)
+        expected = expected_incidents(db, state)
+        if expected and abs(n - expected) > max(100, 0.005 * expected):
+            raise RuntimeError(f"downloaded {n} incidents but NERIS counts {expected} for {STATE_NAMES[state]}")
+        write_state(db, state, raw)
+        counts = {k: len(v) for k, v in raw.items()}
+        counts.update(incidents=n, incidents_expected=expected)
+        with db:
+            db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,?,?,?)",
+                       (started, _now(), json.dumps(counts), "ok", state))
+            db.execute("UPDATE loaded_states SET status='ok', loaded=?, message='ok', departments=?, incidents=? "
+                       "WHERE state=?", (_now(), counts["departments"], n, state))
+        log(f"{state}: refresh ok: {counts}")
+        return True
+    except Exception as e:
+        db.rollback()
+        db.execute(f"DROP TABLE IF EXISTS {inc_table(state)}_new")
+        msg = f"{type(e).__name__}: {e}"
+        with db:
+            db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,0,?,?,?)",
+                       (started, _now(), None, msg, state))
+            db.execute("UPDATE loaded_states SET status=CASE WHEN loaded IS NULL THEN 'failed' ELSE 'ok' END, "
+                       "message=? WHERE state=?", (msg, state))
+        log(traceback.format_exc())
+        return False
+
+
+def loaded(db, statuses=("ok", "loading", "queued", "failed")):
+    q = ",".join("?" * len(statuses))
+    return [r[0] for r in db.execute(f"SELECT state FROM loaded_states WHERE status IN ({q}) ORDER BY state", statuses)]
+
+
+def request_state(db, state):
+    """Mark a state to be loaded (the server's worker or the next refresh picks it up)."""
+    with db:
+        db.execute("INSERT INTO loaded_states (state, status, requested) VALUES (?, 'queued', ?) "
+                   "ON CONFLICT(state) DO UPDATE SET status=CASE WHEN status IN ('ok','loading') THEN status "
+                   "ELSE 'queued' END, requested=excluded.requested", (state, _now()))
+
+
+def drop_state(db, state):
+    lo, hi = id_range(state)
+    with db:
+        for t, c in (("departments", "neris_id"), ("stations", "department_neris_id"),
+                     ("units", "department_neris_id"), ("dept_month", "neris_id_dept")):
+            db.execute(f"DELETE FROM {t} WHERE {c} >= ? AND {c} < ?", (lo, hi))
+        db.execute(f"DROP TABLE IF EXISTS {inc_table(state)}")
+        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done"):
+            db.execute(f"DELETE FROM {t} WHERE state=?", (state,))
+        db.execute("DELETE FROM loaded_states WHERE state=?", (state,))
+        db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,NULL,?,?)",
+                   (_now(), _now(), "state removed", state))
+
+
+def refresh(db, nfirs_dir=None, states=None, log=print):
+    """Nightly job: national counts, then every loaded state, then any new NFIRS files."""
+    from . import nfirs
+    ok = True
+    try:
+        refresh_rollups(db, log)
+    except Exception:
+        log(traceback.format_exc())
+        ok = False
+    for st in states or loaded(db):
+        ok = refresh_state(db, st, log) and ok
+    if nfirs_dir:
+        ok = nfirs.import_dir(db, nfirs_dir, states or loaded(db, ("ok",)), log) and ok
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return ok
+
+
+def load_queued(db, nfirs_dir=None, log=print):
+    """Load every state someone has asked for. Returns the states processed."""
+    from . import nfirs
+    done = []
+    while True:
+        q = loaded(db, ("queued",))
+        if not q:
+            return done
+        st = q[0]
+        refresh_state(db, st, log)
+        if nfirs_dir and os.path.isdir(nfirs_dir):
+            nfirs.import_dir(db, nfirs_dir, [st], log)
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        done.append(st)

@@ -1,0 +1,40 @@
+[Unit]
+Description=Refresh the fire department dashboard (loaded states from NERIS, new NFIRS files)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=firedash
+WorkingDirectory=/opt/firedash
+Environment=PYTHONPATH=/opt/firedash
+ExecStart=/usr/bin/python3 -m firedash --db /var/lib/firedash/firedash.db --nfirs-dir /srv/firedash/nfirs refresh
+StateDirectory=firedash
+StateDirectoryMode=0750
+UMask=0027
+# all states is about 2 hours of NERIS downloads; reading new NFIRS files adds a few minutes per file
+TimeoutStartSec=8h
+Nice=10
+
+# Sandbox: it only needs its own folder, the network and Python
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=

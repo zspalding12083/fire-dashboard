@@ -1,0 +1,167 @@
+"""Fetch data from the public sources: NERIS (ArcGIS FeatureServer) and the NYS DHSES directory.
+
+Standard library only. ArcGIS caps pages (1,000 rows on the incident layer), so queries page with
+resultOffset + orderByFields; state rollups use server-side outStatistics.
+"""
+import csv
+import io
+import json
+import time
+import urllib.parse
+import urllib.request
+
+NERIS_DEPTS = ("https://services5.arcgis.com/lPbcyJOcoLyZmvo6/arcgis/rest/services/"
+               "NERIS%20Public%20Fire%20Departments/FeatureServer")
+NERIS_INCIDENTS = ("https://lPbcyJOcoLyZmvo6.svcs5.arcgis.com/lPbcyJOcoLyZmvo6/arcgis/rest/services/"
+                   "NERIS%20Public%20Incident%20Basics/FeatureServer/0")
+NYS_DIRECTORY = "https://data.ny.gov/api/views/qfsu-zcpv/rows.csv?accessType=DOWNLOAD"
+
+UA = "firedash/0.1 (+home dashboard)"
+PAGE = 1000   # the services cap pages at maxRecordCount (1,000 on the incident layer)
+
+
+def _get(url, timeout=180, tries=4):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except Exception:
+            if attempt == tries - 1:
+                raise
+            time.sleep(5 * (attempt + 1))
+
+
+def _query(layer_url, params, tries=4):
+    """ArcGIS reports some transient failures as an error body on HTTP 200 (seen: 400 'Invalid URL'
+    on a query that works on retry), so error bodies are retried like network errors."""
+    p = {"f": "json", **params}
+    url = layer_url + "/query?" + urllib.parse.urlencode(p)
+    for attempt in range(tries):
+        j = json.loads(_get(url))
+        if "error" not in j:
+            return j
+        if attempt < tries - 1:
+            time.sleep(10 * (attempt + 1))
+    raise RuntimeError(f"ArcGIS error from {layer_url} after {tries} tries: {j['error']}")
+
+
+def query_all(layer_url, where, out_fields="*", order_by="OBJECTID", points=False):
+    """Every row matching `where`, as a list of attribute dicts. With points=True each row also gets
+    `_lon` and `_lat` (WGS84) from its point geometry."""
+    rows, off = [], 0
+    while True:
+        params = {"where": where, "outFields": out_fields, "returnGeometry": "true" if points else "false",
+                  "orderByFields": order_by, "resultOffset": off, "resultRecordCount": PAGE}
+        if points:
+            params["outSR"] = 4326
+        j = _query(layer_url, params)
+        feats = []
+        for f in j.get("features", []):
+            a = f["attributes"]
+            if points:
+                g = f.get("geometry") or {}
+                x, y = g.get("x"), g.get("y")
+                if x is None or y is None or (abs(x) < 1e-6 and abs(y) < 1e-6):   # 0,0 = never geocoded
+                    x = y = None
+                a["_lon"], a["_lat"] = x, y
+            feats.append(a)
+        rows += feats
+        off += len(feats)
+        if not feats or (not j.get("exceededTransferLimit") and len(feats) < PAGE):
+            return rows
+
+
+def count_by(layer_url, where, group_fields, count_field="OBJECTID"):
+    """Server-side count grouped by fields: list of attribute dicts with key 'n'."""
+    j = _query(layer_url, {
+        "where": where,
+        "outStatistics": json.dumps([{"statisticType": "count", "onStatisticField": count_field,
+                                      "outStatisticFieldName": "n"}]),
+        "groupByFieldsForStatistics": ",".join(group_fields),
+    })
+    return [f["attributes"] for f in j.get("features", [])]
+
+
+def departments(prefix):
+    return query_all(NERIS_DEPTS + "/0", f"neris_id LIKE '{prefix}%'", points=True)
+
+
+def stations(prefix):
+    return query_all(NERIS_DEPTS + "/1", f"department_neris_id LIKE '{prefix}%'", points=True)
+
+
+# Census TIGERweb county subdivisions (towns, cities, townships...), current vintage
+COUSUB = ("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/"
+          "Places_CouSub_ConCity_SubMCD/MapServer/1")
+
+
+def municipalities(state_fips):
+    """A state's county subdivisions: list of (attributes, rings), boundaries simplified to about 50 m."""
+    out, off = [], 0
+    while True:
+        j = _query(COUSUB, {"where": f"STATE='{state_fips}'", "outFields": "GEOID,NAME,COUNTY",
+                            "returnGeometry": "true", "outSR": 4326, "maxAllowableOffset": 0.0005,
+                            "geometryPrecision": 5, "orderByFields": "GEOID", "resultOffset": off,
+                            "resultRecordCount": 2000})
+        feats = j.get("features", [])
+        out += [(f["attributes"], (f.get("geometry") or {}).get("rings", [])) for f in feats]
+        off += len(feats)
+        if not feats or not j.get("exceededTransferLimit"):
+            return out
+
+
+def units(prefix):
+    return query_all(NERIS_DEPTS + "/3", f"department_neris_id LIKE '{prefix}%'")
+
+
+INCIDENT_FIELDS = ("ObjectId,neris_id_incident,neris_id_dept,type_1,type_1_primary,call_create,duration,"
+                   "unit_response_count,aid_direction,nonfd_aid,type_location_use,action_and_tactics,"
+                   "building_damage,smoke_alarm_present,displacement_count,civic_location,department_state")
+
+
+def incident_oid_range(state_name):
+    """(first, last) ObjectId of one state's incidents, e.g. "New York".
+
+    NERIS rebuilds the incident table nightly in state-name order, so a state's incidents sit in one
+    ObjectId range, with a few thousand rows of the neighbouring states mixed in at each edge. A filter
+    on the 27M-row layer takes 30-50 s a page, but asking for the lowest and highest ObjectId of a state
+    is quick, and ObjectId windows inside that range take a fraction of a second each. Rows of other
+    states are dropped, and the caller compares the total with the server's own count for the state."""
+    ends = []
+    for order in ("ObjectId", "ObjectId DESC"):
+        f = _query(NERIS_INCIDENTS, {"where": f"department_state = '{state_name}'", "outFields": "ObjectId",
+                                     "returnGeometry": "false", "orderByFields": order,
+                                     "resultRecordCount": 1}).get("features")
+        if not f:
+            return None
+        ends.append(f[0]["attributes"]["ObjectId"])
+    return ends[0], ends[1]
+
+
+def incident_chunks(state_name):
+    """ObjectId windows of PAGE ids covering the state, for parallel download."""
+    rng = incident_oid_range(state_name)
+    if not rng:
+        return []
+    lo, hi = rng
+    return [(a, min(a + PAGE - 1, hi)) for a in range(lo, hi + 1, PAGE)]
+
+
+def incident_chunk(a, b, state_name):
+    """The state's rows with a <= ObjectId <= b (a window of PAGE ids never exceeds one page)."""
+    rows = query_all(NERIS_INCIDENTS, f"ObjectId >= {a} AND ObjectId <= {b}", INCIDENT_FIELDS, order_by="ObjectId")
+    return [r for r in rows if r.get("department_state") == state_name]
+
+
+def incidents_by_state():
+    return count_by(NERIS_INCIDENTS, "1=1", ["department_state"], count_field="ObjectId")
+
+
+def departments_by_state_type():
+    return count_by(NERIS_DEPTS + "/0", "1=1", ["state", "department_type"])
+
+
+def nys_directory():
+    text = _get(NYS_DIRECTORY).decode("utf-8-sig")
+    return list(csv.DictReader(io.StringIO(text)))

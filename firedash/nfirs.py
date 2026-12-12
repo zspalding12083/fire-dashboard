@@ -1,0 +1,414 @@
+"""Import NFIRS history (NFIRS 5.0: 1999/2000-2025) from the yearly national zip files FEMA publishes.
+
+FEMA's site does not allow scripted downloads, so the zips are downloaded in a browser and copied into
+the NFIRS folder (see STATUS.md). Each zip is read straight from disk (nothing is unpacked) and only the
+loaded states are kept, as monthly counts per department and incident category plus yearly counts per
+incident type. A zip is read again only for a state it has not been read for yet, so loading a new
+state later picks up its history from the same files.
+
+Files used from each release (text with a header row: comma-separated with a .csv or .csv.YEAR name up to
+about 2013, caret-delimited .txt after): basicincident (one row per
+incident exposure; only exposure 0 is counted, so each incident counts once), fdheader (the department list)
+and codelookup (incident type names). The 1980s-1998 releases are NFIRS 4.1: dBase files holding fire
+incidents only, read by read_41.
+"""
+import csv
+import glob
+import datetime as dt
+import io
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import time
+import traceback
+import zipfile
+
+# NFIRS incident type series (first digit of INC_TYPE)
+CATS = {"1": "Fire", "2": "Overpressure / explosion", "3": "Rescue & EMS", "4": "Hazardous condition",
+        "5": "Service call", "6": "Good intent", "7": "False alarm", "8": "Severe weather", "9": "Special"}
+
+
+def _now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+class Unsupported(Exception):
+    """A zip this importer cannot read and should not retry (an older NFIRS format)."""
+
+
+SETTLE = 600   # a zip changed in the last 10 minutes may still be copying in
+
+
+def zips(folder):
+    if not folder or not os.path.isdir(folder):
+        return []
+    return sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(".zip"))
+
+
+DEFLATE64 = 9   # used for the big files in the 2020+ releases; Python's zipfile cannot read it
+
+
+class _unzip_pipe:
+    """A member compressed with Deflate64, streamed through Info-ZIP's unzip (which supports it)."""
+
+    def __init__(self, zip_path, name):
+        if not shutil.which("unzip"):
+            raise RuntimeError("this file needs the 'unzip' program (apt install unzip)")
+        self.proc = subprocess.Popen(["unzip", "-p", "-qq", zip_path, glob.escape(name)],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def __enter__(self):
+        return self.proc.stdout
+
+    def __exit__(self, *exc):
+        self.proc.stdout.close()
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait()
+        err = self.proc.stderr.read().decode("latin-1").strip()
+        self.proc.stderr.close()
+        if exc[0] is None and self.proc.returncode not in (0, -9):
+            raise RuntimeError(f"unzip failed ({self.proc.returncode}): {err[:300]}")
+
+
+def _members(zf, zip_path, tmp, depth=0):
+    """(basename, opener) for every file in a zip, looking inside nested zips too."""
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        path = info.filename.replace("\\", "/")
+        base = path.rsplit("/", 1)[-1].lower()
+        if path.startswith("__MACOSX/") or base.startswith("._"):   # macOS metadata, not real files
+            continue
+        if base.endswith(".zip") and depth < 2:
+            # copy a nested zip to disk first: opened in place, every seek re-reads the compressed stream
+            fd, inner_path = tempfile.mkstemp(suffix=".zip", dir=tmp)
+            with zf.open(info) as src, os.fdopen(fd, "wb") as dst:
+                shutil.copyfileobj(src, dst, 1 << 20)
+            yield from _members(zipfile.ZipFile(inner_path), inner_path, tmp, depth + 1)
+        elif info.compress_type == DEFLATE64:
+            yield base, (lambda zp=zip_path, name=info.filename: _unzip_pipe(zp, name))
+        else:
+            yield base, (lambda zf=zf, info=info: zf.open(info))
+
+
+def _find(members, stem):
+    for base, opener in members:
+        # seen: basicincident.txt, basicincident_2016.txt, basicincident.csv, basicincident.csv.2010
+        if re.fullmatch(stem + r"(_\d{4})?\.(txt|csv)(\.\d{4})?", base):
+            return opener
+    return None
+
+
+def _reader(binary):
+    """Rows (lists of str) from a caret- or comma-delimited text file, header first (upper-cased)."""
+    text = io.TextIOWrapper(binary, encoding="latin-1", newline="")
+    head = text.readline().rstrip("\r\n")
+    delim = "^" if "^" in head else ","
+    cols = [c.strip().strip('"').upper() for c in head.split(delim)]
+    if delim == "^":
+        rows = (line.rstrip("\r\n").split("^") for line in text)
+    else:
+        rows = csv.reader(text)
+    return cols, delim, text, rows
+
+
+def _clean(v):
+    return v.strip().strip('"').strip() if v else ""
+
+
+def _date(v):
+    """INC_DATE -> (year, 'YYYY-MM') from MMDDYYYY, M/D/YYYY or YYYY-MM-DD."""
+    v = _clean(v)
+    if re.fullmatch(r"\d{7,8}", v):
+        v = v.zfill(8)
+        return int(v[4:8]), f"{v[4:8]}-{v[0:2]}"
+    m = re.match(r"(\d{4})-(\d{2})", v)
+    if m:
+        return int(m.group(1)), f"{m.group(1)}-{m.group(2)}"
+    m = re.match(r"(\d{1,2})/\d{1,2}/(\d{4})", v)
+    if m:
+        return int(m.group(2)), f"{m.group(2)}-{int(m.group(1)):02d}"
+    return None, None
+
+
+def _stamp(v):
+    """ALARM / ARRIVAL (MMDDYYYYHHMM, or ISO) -> minutes since epoch, or None."""
+    v = _clean(v)
+    try:
+        if re.fullmatch(r"\d{11,12}", v):
+            v = v.zfill(12)
+            t = dt.datetime(int(v[4:8]), int(v[0:2]), int(v[2:4]), int(v[8:10]), int(v[10:12]))
+        elif re.match(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", v):
+            t = dt.datetime.fromisoformat(v[:16].replace(" ", "T"))
+        else:
+            return None
+    except ValueError:
+        return None
+    return int(t.timestamp() // 60)
+
+
+def read_zip(path, states, log, tmp_parent=None):
+    """Scan one yearly zip for the given states. Returns {fd, month, type, codes, rows, years}.
+    Nested zips are copied to a temporary folder under tmp_parent (up to about 1.5 GB) while it runs."""
+    with tempfile.TemporaryDirectory(prefix="nfirs-", dir=tmp_parent) as tmp:
+        return _read_zip(path, set(states), log, tmp)
+
+
+def _read_zip(path, want, log, tmp):
+    with zipfile.ZipFile(path) as zf:
+        members = list(_members(zf, path, tmp))
+        out = {"fd": {}, "month": {}, "type": {}, "codes": [], "rows": 0, "years": set()}
+
+        op = _find(members, "codelookup")
+        if op:
+            with op() as f:
+                cols, _, _, rows = _reader(f)
+                ix = {c: i for i, c in enumerate(cols)}
+                if {"FIELDID", "CODE_VALUE", "CODE_DESCR"} <= ix.keys():
+                    for r in rows:
+                        if len(r) >= len(cols) and _clean(r[ix["FIELDID"]]).upper() == "INC_TYPE":
+                            out["codes"].append(("INC_TYPE", _clean(r[ix["CODE_VALUE"]]), _clean(r[ix["CODE_DESCR"]])))
+
+        op = _find(members, "fdheader")
+        if op:
+            with op() as f:
+                cols, _, _, rows = _reader(f)
+                ix = {c: i for i, c in enumerate(cols)}
+                g = lambda r, c: _clean(r[ix[c]]) if c in ix and ix[c] < len(r) else ""
+                for r in rows:
+                    st = g(r, "STATE").upper()
+                    if st not in want:
+                        continue
+                    fdid = g(r, "FDID")
+                    num = lambda c: int(g(r, c)) if g(r, c).isdigit() else None
+                    rec = (g(r, "FD_NAME"), g(r, "FD_CITY"), g(r, "FD_ZIP")[:5], g(r, "FD_FIP_CTY").zfill(3) if g(r, "FD_FIP_CTY") else None,
+                           num("NO_STATION"), num("NO_PD_FF"), num("NO_VOL_FF"))
+                    old = out["fd"].get((st, fdid))
+                    # some releases list a department twice, once without its counts: keep the fuller row
+                    if not old or sum(x is not None for x in rec) > sum(x is not None for x in old):
+                        out["fd"][(st, fdid)] = rec
+
+        op = _find(members, "basicincident")
+        if not op and any(b == "incident.dbf" for b, _ in members):
+            return read_41(path, members, want, out, log)
+        if not op:   # e.g. a hazmat-only or other module zip rather than the yearly incident release
+            raise Unsupported(f"{os.path.basename(path)}: no basicincident file inside (not an "
+                              "'All Incidents' release?)")
+        with op() as f:
+            cols, delim, text, rows = _reader(f)
+            ix = {c: i for i, c in enumerate(cols)}
+            if ix.get("STATE") == 0:
+                # cheap text test before parsing: national files are ~30M lines, a state is a few percent
+                starts = tuple(f"{s}{delim}" for s in want) + tuple(f'"{s}"{delim}' for s in want)
+                lines = (line for line in text if line.startswith(starts))
+                rows = ((line.rstrip("\r\n").split("^") for line in lines) if delim == "^"
+                        else csv.reader(lines))
+            for need in ("STATE", "FDID", "INC_DATE", "INC_TYPE"):
+                if need not in ix:
+                    raise RuntimeError(f"{os.path.basename(path)}: basicincident has no {need} column ({cols[:12]})")
+            i_st, i_fd, i_date, i_type = ix["STATE"], ix["FDID"], ix["INC_DATE"], ix["INC_TYPE"]
+            i_exp, i_alarm, i_arr = ix.get("EXP_NO"), ix.get("ALARM"), ix.get("ARRIVAL")
+            width = max(ix.values()) + 1
+            t0, seen = time.time(), 0
+            for r in rows:
+                seen += 1
+                if seen % 500_000 == 0:
+                    log(f"  {os.path.basename(path)}: {out['rows']:,} incidents so far, {time.time() - t0:.0f} s")
+                if len(r) < width:
+                    continue
+                st = _clean(r[i_st]).upper()
+                if st not in want:
+                    continue
+                if i_exp is not None and _clean(r[i_exp]) not in ("0", ""):
+                    continue
+                year, month = _date(r[i_date])
+                if not year:
+                    continue
+                fdid, it = _clean(r[i_fd]), _clean(r[i_type])
+                cat = CATS.get(it[:1], "Other") if it else "Not recorded"
+                resp = None
+                if i_alarm is not None and i_arr is not None:
+                    a, b = _stamp(r[i_alarm]), _stamp(r[i_arr])
+                    if a is not None and b is not None and 0 <= b - a <= 120:
+                        resp = b - a
+                k = (st, fdid, month, cat)
+                m = out["month"].get(k)
+                if m is None:
+                    m = out["month"][k] = [0, 0, 0]
+                m[0] += 1
+                if resp is not None:
+                    m[1] += resp
+                    m[2] += 1
+                tk = (st, fdid, year, it or None)
+                out["type"][tk] = out["type"].get(tk, 0) + 1
+                out["rows"] += 1
+                out["years"].add(year)
+            log(f"  {os.path.basename(path)}: {out['rows']:,} incidents kept for {', '.join(sorted(want))}")
+        return out
+
+
+# ---------- NFIRS 4.1 (the 1980s to 1998 releases) ----------
+# dBase files. INCIDENT.DBF holds the fire incident records only (record type 10), so these years count
+# fires; INCID01.DBF is the department header. Situation-found codes (TSF, 2 digits) group by first
+# digit like the later incident types, and are stored as "41-<code>" so they never collide with them.
+CODES_41 = os.path.join(os.path.dirname(__file__), "nfirs41_codes.json")
+PREFIX_41 = "41-"
+
+
+def _dbf(f):
+    """(row count, record length, {field: (start, end)}) for a dBase file, leaving f at the first record."""
+    head = f.read(32)
+    n, hl, rl = struct.unpack("<IHH", head[4:12])
+    rest = f.read(hl - 32)
+    fields, p = {}, 1   # byte 0 of each record is the deleted flag
+    for k in range(0, len(rest) - 31, 32):
+        d = rest[k:k + 32]
+        if d[0] == 0x0D:
+            break
+        fields[d[:11].split(b"\0")[0].decode("latin-1").upper()] = (p, p + d[16])
+        p += d[16]
+    return n, rl, fields
+
+
+def _dbf_rows(opener, need):
+    """Records of a dBase file as dicts of the `need` fields (stripped text)."""
+    with opener() as f:
+        n, rl, fields = _dbf(f)
+        missing = [c for c in need if c not in fields]
+        if missing:
+            raise RuntimeError(f"dBase file has no {missing} field ({list(fields)[:12]})")
+        spans = [(c, *fields[c]) for c in need]
+        for _ in range(n):
+            r = f.read(rl)
+            if len(r) < rl:
+                return
+            if r[:1] == b"*":   # deleted record
+                continue
+            yield {c: r[a:b].decode("latin-1").strip() for c, a, b in spans}
+
+
+def _hhmm(v):
+    return int(v[:-2] or 0) * 60 + int(v[-2:]) if v.isdigit() and len(v) >= 3 and int(v[-2:]) < 60 else None
+
+
+def read_41(path, members, want, out, log):
+    name = os.path.basename(path)
+    with open(CODES_41) as f:
+        out["codes"] = [("INC_TYPE", PREFIX_41 + k, v) for k, v in json.load(f).items()]
+    head = next((op for b, op in members if b == "incid01.dbf"), None)
+    if head:
+        num = lambda v: int(v) if v.isdigit() else None
+        for r in _dbf_rows(head, ("STATE", "FDID", "FD_NAME", "ZIP", "FIPS_CO", "NPV", "NVPPC", "NVNP")):
+            st = r["STATE"].upper()
+            if st not in want:
+                continue
+            vol = [x for x in (num(r["NVPPC"]), num(r["NVNP"])) if x is not None]
+            out["fd"][(st, r["FDID"])] = (r["FD_NAME"], "", r["ZIP"][:5], r["FIPS_CO"].zfill(3) if r["FIPS_CO"].isdigit() else None,
+                                         None, num(r["NPV"]), sum(vol) if vol else None)
+    inc = next(op for b, op in members if b == "incident.dbf")
+    t0 = time.time()
+    for r in _dbf_rows(inc, ("STATE", "FDID", "EXP_NO", "I_MON", "I_YEAR", "TSF", "ALARM", "TOA")):
+        st = r["STATE"].upper()
+        if st not in want or r["EXP_NO"].strip("0"):
+            continue
+        if not (r["I_YEAR"].isdigit() and r["I_MON"].isdigit() and 1 <= int(r["I_MON"]) <= 12):
+            continue
+        year = 1900 + int(r["I_YEAR"]) if len(r["I_YEAR"]) == 2 else int(r["I_YEAR"])
+        month = f"{year}-{int(r['I_MON']):02d}"
+        tsf = r["TSF"]
+        cat = CATS.get(tsf[:1], "Other") if tsf else "Not recorded"
+        a, b = _hhmm(r["ALARM"]), _hhmm(r["TOA"])
+        resp = None
+        if a is not None and b is not None:
+            d = (b - a) % 1440   # same-day clock times; past midnight wraps
+            resp = d if d <= 120 else None
+        k = (st, r["FDID"], month, cat)
+        m = out["month"].get(k)
+        if m is None:
+            m = out["month"][k] = [0, 0, 0]
+        m[0] += 1
+        if resp is not None:
+            m[1] += resp
+            m[2] += 1
+        tk = (st, r["FDID"], year, PREFIX_41 + tsf if tsf else None)
+        out["type"][tk] = out["type"].get(tk, 0) + 1
+        out["rows"] += 1
+        out["years"].add(year)
+    log(f"  {name}: NFIRS 4.1 (fires only), {out['rows']:,} incidents kept for {', '.join(sorted(want))}, "
+        f"{time.time() - t0:.0f} s")
+    return out
+
+
+def import_dir(db, folder, states, log=print):
+    """Read every zip in the folder for every state it has not been read for yet. True if all went well."""
+    from . import store
+    files = zips(folder)
+    if not files or not states:
+        return True
+    ok = True
+    # temporary copies of nested zips go next to the database (on disk; /tmp may be in memory)
+    db_file = db.execute("PRAGMA database_list").fetchone()[2]
+    tmp_parent = os.path.dirname(os.path.abspath(db_file)) if db_file else None
+    for path in files:
+        name, size = os.path.basename(path), os.path.getsize(path)
+        done = {r[0] for r in db.execute("SELECT state FROM nfirs_done WHERE file=? AND size=?", (name, size))}
+        todo = [s for s in states if s not in done]
+        if not todo:
+            continue
+        if time.time() - os.path.getmtime(path) < SETTLE:
+            log(f"NFIRS: skipping {name} for now: it changed in the last {SETTLE // 60} minutes (still copying?)")
+            continue
+        log(f"NFIRS: reading {name} for {', '.join(todo)} ...")
+        started = store._now()
+        try:
+            got = read_zip(path, todo, log, tmp_parent)
+            years = sorted(got["years"])
+            with db:
+                if got["codes"]:
+                    db.executemany("INSERT OR REPLACE INTO nfirs_codes VALUES (?,?,?)", got["codes"])
+                for st in todo:
+                    for y in years:
+                        db.execute("DELETE FROM nfirs_month WHERE state=? AND month >= ? AND month < ?",
+                                   (st, f"{y}-01", f"{y + 1}-01"))
+                        db.execute("DELETE FROM nfirs_type WHERE state=? AND year=?", (st, y))
+                db.executemany("INSERT INTO nfirs_month VALUES (?,?,?,?,?,?,?)",
+                               [(*k, *v) for k, v in got["month"].items()])
+                db.executemany("INSERT INTO nfirs_type VALUES (?,?,?,?,?)", [(*k, v) for k, v in got["type"].items()])
+                if years:
+                    for st in todo:
+                        store.rebuild_nfirs_year(db, st, years)
+                y = max(years) if years else None
+                for (st, fdid), rec in got["fd"].items():
+                    old = db.execute("SELECT year FROM nfirs_fd WHERE state=? AND fdid=?", (st, fdid)).fetchone()
+                    if old is None or (y and (old[0] or 0) <= y):   # keep the newest year's department details
+                        db.execute("INSERT OR REPLACE INTO nfirs_fd VALUES (?,?,?,?,?,?,?,?,?,?)", (st, fdid, *rec, y))
+                for st in todo:
+                    n = sum(v[0] for k, v in got["month"].items() if k[0] == st)
+                    db.execute("INSERT OR REPLACE INTO nfirs_done VALUES (?,?,?,?,?,?)",
+                               (name, size, st, store._now(), json.dumps(years), n))
+                db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,?,?,?)",
+                           (started, store._now(), json.dumps({"file": name, "years": years, "rows": got["rows"]}),
+                            "nfirs import", ",".join(todo)))
+            for st in todo:
+                matched = store.match_nfirs(db, st)
+                log(f"  {st}: {matched} NERIS departments matched to NFIRS")
+        except Unsupported as e:
+            db.rollback()
+            log(f"  skipped: {e}")
+            with db:   # remember it, so it is not re-read every night
+                for st in todo:
+                    db.execute("INSERT OR REPLACE INTO nfirs_done VALUES (?,?,?,?,?,?)",
+                               (name, size, st, store._now(), "[]", 0))
+        except Exception as e:
+            ok = False
+            db.rollback()
+            with db:
+                db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,0,NULL,?,?)",
+                           (started, store._now(), f"NFIRS {name}: {type(e).__name__}: {e}", ",".join(todo)))
+            log(traceback.format_exc())
+    return ok

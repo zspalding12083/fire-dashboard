@@ -1,0 +1,1089 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f7f6f2;--panel:#fff;--fg:#1f1e1b;--muted:#666;--line:#e3e0d8;--link:#1b64be;
+  --primary:#257de0;--warn:#d08a1c;--chart-muted:#b9b5ab;--bad:#b3261e;
+  --c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--serif:Georgia,"Times New Roman",serif;
+  --gap:16px;--radius:8px;
+}
+@media (prefers-color-scheme:dark){:root{
+  color-scheme:dark;
+  --bg:#1b1a18;--panel:#24231f;--fg:#ece9e1;--muted:#a19d93;--line:#3a3833;--link:#84b9f3;
+  --primary:#338ced;--warn:#e0a548;--chart-muted:#5f5b53;--bad:#f08a80;
+  --c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.45}
+a{color:var(--link);text-decoration:none}
+a:hover{text-decoration:underline}
+.fd{max-width:1320px;margin:0 auto;padding:16px 20px 48px;display:flex;flex-direction:column;gap:22px}
+.fd-crumbs{font-size:13px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.fd-crumbs select{font:inherit;font-size:13px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+.fd-title{font-family:var(--serif);font-weight:400;font-size:30px;margin:0}
+.fd-lede{margin:6px 0 0;max-width:64rem}
+.fd-note{font-size:13px;color:var(--muted);margin:6px 0 0;max-width:64rem}
+.fd-stale{font-size:13px;color:var(--bad);margin:6px 0 0}
+.fd-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--gap)}
+.fd-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;min-width:0}
+/* long year tables scroll inside their card, header kept in view */
+.fd-scroll{max-height:460px;overflow:auto}
+.fd-scroll .fd-tablewrap{overflow:visible}
+.fd-scroll thead th{position:sticky;top:0;background:var(--panel);z-index:1}
+.fd-tile-label{font-size:13px;color:var(--muted)}
+.fd-tile-val{font-family:var(--serif);font-size:28px;font-variant-numeric:tabular-nums;margin-top:4px;min-height:1.2em}
+.fd-tile-sub{font-size:13px;color:var(--muted);margin-top:4px}
+.fd-grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:var(--gap)}
+.fd-grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--gap)}
+.fd-card-h{font-size:15px;font-weight:600;margin:0}
+.fd-card-sub{font-size:13px;color:var(--muted);margin:4px 0 14px}
+.fd-chart{position:relative;min-height:60px;width:100%}
+.fd-chart svg{display:block;overflow:visible}
+.fd-chart text{fill:var(--muted);font-size:12px;font-family:var(--sans)}
+.fd-chart text.fd-val{fill:var(--fg);font-variant-numeric:tabular-nums}
+.fd-chart .fd-click{cursor:pointer}
+.fd-chart .fd-click:hover text{fill:var(--link)}
+.fd-tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.15);border-radius:6px;padding:6px 9px;font-size:12px;color:var(--muted);white-space:nowrap;z-index:5}
+.fd-tip-h{color:var(--fg);font-weight:600}
+.fd-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin-bottom:10px}
+.fd-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.fd-tablewrap{overflow-x:auto}
+.fd-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.fd-table th{text-align:left;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line);padding:6px 6px;cursor:pointer;user-select:none;vertical-align:bottom;line-height:1.25}
+.fd-table th.fd-n{text-align:right}
+.fd-table th[aria-sort]::after{content:" ↓"}
+.fd-table th[aria-sort=ascending]::after{content:" ↑"}
+.fd-table td{border-bottom:1px solid var(--line);padding:5px 6px;white-space:nowrap}
+.fd-table td.fd-wrap{white-space:normal;min-width:12em}
+.fd-table .fd-n{text-align:right}
+#tbl-months tbody tr{cursor:pointer}
+.fd-table tr.fd-sel td{background:color-mix(in srgb,var(--primary) 10%,transparent)}
+.fd-table .fd-opt{}
+@media (max-width:1000px){.fd-table .fd-opt{display:none}}
+.fd-err{font-size:13px;color:var(--bad);padding:12px 0}
+.fd-loading{color:var(--muted);font-size:14px;padding:40px 0}
+.fd-details{font-size:13px;color:var(--muted)}
+.fd-details summary{cursor:pointer;color:var(--fg)}
+.fd-details p{margin:6px 0}
+.fd-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
+.fd-chip{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:999px;padding:3px 11px;cursor:pointer}
+.fd-chip[aria-pressed=true]{background:var(--primary);border-color:var(--primary);color:#fff}
+.fd-kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13px;margin:0}
+.fd-kv dt{color:var(--muted)}
+.fd-kv dd{margin:0}
+.fd-muted{color:var(--muted)}
+.fd-strike{text-decoration:line-through;color:var(--muted)}
+.fd-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.fd-tools{display:flex;align-items:center;gap:12px;flex:1 1 320px;justify-content:flex-end}
+.fd-search{position:relative;flex:1 1 280px;max-width:420px}
+.fd-search input{width:100%;font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.fd-search input:focus{outline:2px solid var(--primary);outline-offset:-1px}
+.fd-search ul{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 4px);margin:0;padding:4px;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.16);max-height:420px;overflow:auto}
+.fd-search li{display:grid;grid-template-columns:84px 1fr;gap:0 8px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:14px}
+.fd-search li[aria-selected=true]{background:color-mix(in srgb,var(--primary) 12%,transparent)}
+.fd-sr-kind{grid-row:span 2;font-size:12px;color:var(--muted);padding-top:2px}
+.fd-sr-sub{font-size:12px;color:var(--muted)}
+.fd-search li.fd-sr-none{display:block;color:var(--muted);cursor:default}
+.fd-gear{font-size:14px;white-space:nowrap}
+.fd-titlerow{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.fd-home{font-size:12px;padding:2px 10px}
+.fd-section{font-family:var(--serif);font-weight:400;font-size:22px;margin:10px 0 -6px}
+.fd-section .fd-muted{font-family:var(--sans);font-size:13px;margin-left:8px}
+.fd-btn{font:inherit;font-size:14px;background:var(--primary);color:#fff;border:0;border-radius:8px;padding:7px 14px;cursor:pointer}
+.fd-btn:disabled{opacity:.6;cursor:default}
+.fd-form label{display:block;font-size:13px;color:var(--muted);margin:0 0 4px}
+.fd-form select,.fd-form input:not([type=radio]){font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 8px;max-width:100%}
+.fd-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0}
+.fd-msg{font-size:14px;margin-top:10px}
+.fd-msg .fd-btn{margin-left:8px}
+.fd-radios{display:flex;flex-direction:column;gap:10px;margin:4px 0 12px}
+.fd-radios label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--fg);margin:0}
+.fd-radios input[type=text],.fd-radios input:not([type=radio]){min-width:280px}
+.fd-progress{height:6px;max-width:420px;background:var(--line);border-radius:3px;overflow:hidden;margin:6px 0}
+.fd-progress i{display:block;height:100%;width:30%;background:var(--primary);border-radius:3px;animation:fd-slide 1.4s ease-in-out infinite}
+.fd-progress-inline{display:inline-block;width:120px;vertical-align:middle;margin:0 0 0 8px}
+@keyframes fd-slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+@media (prefers-reduced-motion:reduce){.fd-progress i{animation:none;width:100%;opacity:.5}}
+code{font-size:12px;background:color-mix(in srgb,var(--line) 60%,transparent);padding:1px 4px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="fd">
+  <div class="fd-top">
+    <nav class="fd-crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+    <div class="fd-tools">
+      <div class="fd-search" role="search">
+        <input id="search" type="search" placeholder="Search: department, town or county" autocomplete="off" spellcheck="false"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-list" aria-label="Search departments, towns and counties">
+        <ul id="search-list" role="listbox" hidden></ul>
+      </div>
+      <a href="#/settings" class="fd-gear">Settings</a>
+    </div>
+  </div>
+  <main id="view" style="display:flex;flex-direction:column;gap:22px"><div class="fd-loading">Loading…</div></main>
+</div>
+
+<script>
+"use strict";
+// ---------- helpers ----------
+const NF = new Intl.NumberFormat('en-US');
+const fmt = (v) => (v === null || v === undefined || v === '' || isNaN(+v)) ? '—' : NF.format(v);
+const num = (v) => (v === null || v === undefined || v === '' || isNaN(+v)) ? null : +v;
+const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '—';
+const $ = (s, root = document) => root.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SVGNS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const monthName = (m, style = 'long') => new Date(m + '-01T12:00:00Z').toLocaleString('en-US', style === 'long' ? { month: 'long', year: 'numeric', timeZone: 'UTC' } : { month: style, timeZone: 'UTC' });
+const statusColor = (s) => s === 'Reporting' ? 'var(--primary)' : s === 'Partial' ? 'var(--warn)' : 'var(--chart-muted)';
+// Incident categories in a fixed order, each with a fixed color slot (never re-assigned by rank)
+const CATS = ['Medical', 'Public service', 'No emergency / false alarm', 'Hazardous situation', 'Fire', 'Rescue', 'Law enforcement'];
+const catColor = (c) => { const i = CATS.indexOf(c); return i >= 0 ? `var(--c${i + 1})` : 'var(--chart-muted)'; };
+
+function tip(host) {
+  const t = document.createElement('div'); t.className = 'fd-tip'; t.hidden = true; host.appendChild(t);
+  return {
+    show(ev, lines) {
+      t.replaceChildren(...lines.map((l, i) => { const d = document.createElement('div'); if (!i) d.className = 'fd-tip-h'; d.textContent = l; return d; }));
+      t.hidden = false;
+      const r = host.getBoundingClientRect();
+      let x = ev.clientX - r.left + 12, y = ev.clientY - r.top + 12;
+      if (x + t.offsetWidth > r.width) x = Math.max(0, ev.clientX - r.left - t.offsetWidth - 12);
+      t.style.left = x + 'px'; t.style.top = y + 'px';
+    },
+    hide() { t.hidden = true; }
+  };
+}
+function fit(textNode, maxW) {
+  let s = textNode.textContent;
+  while (textNode.getComputedTextLength() > maxW && s.length > 4) { s = s.slice(0, -2); textNode.textContent = s + '…'; }
+}
+function textWidth(svg, labels, cls) {
+  const g = el('g', {}, svg); let w = 0;
+  for (const l of labels) { const t = el('text', cls ? { class: cls } : {}, g); t.textContent = l; w = Math.max(w, t.getComputedTextLength()); }
+  g.remove(); return w;
+}
+const widthOf = (host) => Math.max(260, host.clientWidth || 600);
+
+// ---------- charts ----------
+// Horizontal bars. rows: [{label, v, color, tip:[lines], href}]
+function hbars(host, rows, aria, rowH = 20) {
+  host.replaceChildren();
+  if (!rows.length) { host.innerHTML = '<div class="fd-muted" style="font-size:13px">Nothing recorded.</div>'; return; }
+  const W = widthOf(host);
+  const svg = el('svg', { width: W, role: 'img', 'aria-label': aria }, host);
+  const maxLabel = W * 0.45;
+  const lw = Math.min(maxLabel, textWidth(svg, rows.map((d) => d.label)));
+  const vw = textWidth(svg, rows.map((d) => fmt(d.v)), 'fd-val');
+  const m = { l: lw + 8, r: vw + 10 };
+  svg.setAttribute('height', rows.length * rowH);
+  const max = Math.max(1, ...rows.map((d) => d.v));
+  const x = (v) => m.l + (W - m.r - m.l) * v / max;
+  const bh = Math.min(rowH - 2, rowH * 0.78), t = tip(host);
+  rows.forEach((d, i) => {
+    const g = el(d.href ? 'a' : 'g', d.href ? { href: d.href, class: 'fd-click' } : {}, svg);
+    const y0 = i * rowH + (rowH - bh) / 2, cy = i * rowH + rowH / 2;
+    el('rect', { x: 0, y: i * rowH, width: W, height: rowH, style: 'fill:transparent' }, g);
+    const lab = el('text', { x: m.l - 6, y: cy, dy: '0.35em', 'text-anchor': 'end' }, g); lab.textContent = d.label; fit(lab, maxLabel);
+    el('rect', { x: m.l, y: y0, height: bh, width: Math.max(d.v > 0 ? 1 : 0, x(d.v) - m.l), rx: 2, style: `fill:${d.color}` }, g);
+    const val = el('text', { class: 'fd-val', x: x(d.v) + 4, y: cy, dy: '0.35em' }, g); val.textContent = fmt(d.v);
+    g.addEventListener('pointermove', (ev) => t.show(ev, d.tip || [d.label, fmt(d.v)]));
+    g.addEventListener('pointerleave', () => t.hide());
+  });
+}
+
+// Department x month grid
+function coverage(host, months, depts, val, hrefOf) {
+  host.replaceChildren();
+  const max = Math.max(1, ...val.values());
+  const W = widthOf(host);
+  const svg = el('svg', { width: W, role: 'img', 'aria-label': 'Grid of incidents per month for each department' }, host);
+  const maxLabel = W * 0.45;
+  const lw = Math.min(maxLabel, textWidth(svg, depts.map((d) => d.label)));
+  const m = { l: lw + 8, r: 2, t: 18 };
+  const cw = Math.min(34, (W - m.l - m.r) / months.length), ch = 16;
+  svg.setAttribute('height', m.t + depts.length * ch + 2);
+  months.forEach((mo, i) => {
+    const t = el('text', { x: m.l + i * cw + cw / 2, y: 12, 'text-anchor': 'middle' }, svg);
+    const s = monthName(mo, 'short'); t.textContent = cw >= 24 ? s : s[0];
+  });
+  const tp = tip(host);
+  depts.forEach((dept, r) => {
+    const y = m.t + r * ch;
+    const a = el('a', { href: hrefOf(dept), class: 'fd-click' }, svg);
+    const lab = el('text', { x: m.l - 6, y: y + ch / 2, dy: '0.35em', 'text-anchor': 'end' }, a); lab.textContent = dept.label; fit(lab, maxLabel);
+    months.forEach((mo, i) => {
+      const v = val.get(dept.id + '|' + mo) || 0;
+      const style = v > 0 ? `fill:var(--primary);fill-opacity:${0.18 + 0.82 * Math.sqrt(v / max)}` : 'fill:none;stroke:var(--line)';
+      const rect = el('rect', { x: m.l + i * cw + 1, y: y + 1, width: cw - 2, height: ch - 2, rx: 2, style }, a);
+      rect.addEventListener('pointermove', (ev) => tp.show(ev, [dept.name, monthName(mo), fmt(v) + ' incidents']));
+      rect.addEventListener('pointerleave', () => tp.hide());
+    });
+  });
+}
+
+// Vertical stacked bars by incident category. data: [{key, label, long, by_type:{cat:n}}]
+// order/color: the category order and color function (NERIS categories by default).
+function stackedBars(host, data, { selected, onPick, order = CATS, color = catColor, pickHint = 'Click to show this month', H = 220 } = {}) {
+  host.replaceChildren();
+  const W = widthOf(host), m = { l: 44, r: 6, t: 8, b: 22 };
+  const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': 'Stacked bar chart of incidents by category' }, host);
+  const totals = data.map((d) => Object.values(d.by_type).reduce((a, b) => a + b, 0));
+  const max = Math.max(1, ...totals);
+  const step = Math.pow(10, Math.floor(Math.log10(max))); const nice = Math.ceil(max / step) * step;
+  const y = (v) => H - m.b - (H - m.t - m.b) * v / nice;
+  for (let i = 0; i <= 4; i++) {
+    const v = nice * i / 4;
+    el('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), style: 'stroke:var(--line)' }, svg);
+    const t = el('text', { x: m.l - 6, y: y(v), dy: '0.35em', 'text-anchor': 'end' }, svg); t.textContent = fmt(v);
+  }
+  const bw = (W - m.l - m.r) / data.length, barW = Math.min(46, bw * 0.7);
+  const tp = tip(host);
+  data.forEach((d, i) => {
+    const x0 = m.l + i * bw + (bw - barW) / 2;
+    const pick = onPick && !d.disabled;
+    const g = el('g', { class: pick ? 'fd-click' : '' }, svg);
+    el('rect', { x: m.l + i * bw, y: m.t, width: bw, height: H - m.t - m.b, style: 'fill:transparent' }, g);
+    let acc = 0;
+    const segs = order.filter((c) => d.by_type[c]).concat(Object.keys(d.by_type).filter((c) => !order.includes(c)));
+    segs.forEach((c, k) => {
+      const v = d.by_type[c]; const y1 = y(acc), y2 = y(acc + v); acc += v;
+      const gap = k < segs.length - 1 ? 2 : 0;   // 2px surface gap between stacked segments
+      const h = Math.max(0, y1 - y2 - gap);
+      el('rect', { x: x0, y: y2 + gap, width: barW, height: h, rx: k === segs.length - 1 ? 3 : 0,
+        style: `fill:${color(c)};${selected && selected !== d.key ? 'fill-opacity:.35' : ''}` }, g);
+    });
+    const lab = el('text', { x: m.l + i * bw + bw / 2, y: H - 6, 'text-anchor': 'middle', style: selected === d.key ? 'fill:var(--fg);font-weight:600' : '' }, g);
+    lab.textContent = typeof d.label === 'function' ? d.label(bw) : d.label;
+    g.addEventListener('pointermove', (ev) => tp.show(ev, [d.long || d.key, ...(d.disabled ? [] : [fmt(totals[i]) + ' incidents']),
+      ...segs.map((c) => `${c}: ${fmt(d.by_type[c])}`), ...(d.note ? [d.note] : []), ...(pick ? [pickHint] : [])]));
+    g.addEventListener('pointerleave', () => tp.hide());
+    if (pick) g.addEventListener('click', () => onPick(d.key));
+  });
+}
+// Months on the x axis: data [{month, by_type}]
+function stackedMonths(host, data, opts = {}) {
+  stackedBars(host, data.map((d) => ({ key: d.month, long: monthName(d.month), by_type: d.by_type,
+    label: (bw) => monthName(d.month, bw > 30 ? 'short' : 'narrow') })), opts);
+}
+
+function legendCats(cats, order = CATS, color = catColor) {
+  return '<div class="fd-legend">' + order.filter((c) => cats.includes(c)).map((c) =>
+    `<span><i class="fd-sw" style="background:${color(c)}"></i>${esc(c)}</span>`).join('') + '</div>';
+}
+
+// Day-of-week x hour heatmap. heat[weekday 0=Mon][hour]
+function heatmap(host, heat) {
+  host.replaceChildren();
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const W = widthOf(host), m = { l: 34, t: 4, b: 18 };
+  const cw = (W - m.l) / 24, ch = Math.max(14, Math.min(22, cw));
+  const H = m.t + 7 * ch + m.b;
+  const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': 'Heatmap of incidents by day of week and hour' }, host);
+  const max = Math.max(1, ...heat.flat());
+  const tp = tip(host);
+  heat.forEach((row, d) => {
+    const t = el('text', { x: m.l - 6, y: m.t + d * ch + ch / 2, dy: '0.35em', 'text-anchor': 'end' }, svg); t.textContent = days[d];
+    row.forEach((v, h) => {
+      const r = el('rect', { x: m.l + h * cw + 1, y: m.t + d * ch + 1, width: cw - 2, height: ch - 2, rx: 2,
+        style: v ? `fill:var(--primary);fill-opacity:${0.12 + 0.88 * v / max}` : 'fill:none;stroke:var(--line)' }, svg);
+      const hh = (x) => ((x % 12) || 12) + (x < 12 ? ' AM' : ' PM');
+      r.addEventListener('pointermove', (ev) => tp.show(ev, [`${days[d]} ${hh(h)}–${hh(h + 1)}`, fmt(v) + ' incidents']));
+      r.addEventListener('pointerleave', () => tp.hide());
+    });
+  });
+  [0, 6, 12, 18].forEach((h) => {
+    const t = el('text', { x: m.l + h * cw, y: H - 4 }, svg); t.textContent = ['12 AM', '6 AM', '12 PM', '6 PM'][h / 6];
+  });
+}
+
+// Sortable table. cols: [{k, label, num, wrap, render(row) -> Node|string}]
+function sortTable(host, cols, rows, { sortKey, sortDir = -1, rowClass } = {}) {
+  let key = sortKey || cols[0].k, dir = sortDir;
+  const isNum = (k) => (cols.find((c) => c.k === k) || {}).num;
+  host.innerHTML = `<div class="fd-tablewrap"><table class="fd-table"><thead><tr>${cols.map((c) =>
+    `<th data-k="${c.k}" class="${c.num ? 'fd-n' : ''}${c.opt ? ' fd-opt' : ''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
+  const tb = $('tbody', host);
+  const draw = () => {
+    const sorted = [...rows].sort((a, b) => {
+      const x = a[key], y = b[key];
+      if (x === y) return 0;
+      if (x === null || x === undefined) return 1;
+      if (y === null || y === undefined) return -1;
+      return (isNum(key) ? x - y : String(x).localeCompare(String(y))) * dir;
+    });
+    tb.replaceChildren(...sorted.map((r) => {
+      const tr = document.createElement('tr');
+      if (rowClass) tr.className = rowClass(r) || '';
+      for (const c of cols) {
+        const td = document.createElement('td');
+        td.className = (c.num ? 'fd-n' : c.wrap ? 'fd-wrap' : '') + (c.opt ? ' fd-opt' : '');
+        const v = c.render ? c.render(r) : (c.num ? fmt(r[c.k]) : (r[c.k] ?? '—'));
+        if (v instanceof Node) td.appendChild(v); else td.textContent = v;
+        tr.appendChild(td);
+      }
+      return tr;
+    }));
+    host.querySelectorAll('th').forEach((th) => {
+      if (th.dataset.k === key) th.setAttribute('aria-sort', dir > 0 ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');
+    });
+  };
+  host.querySelectorAll('th').forEach((th) => th.addEventListener('click', () => {
+    if (th.dataset.k === key) dir = -dir; else { key = th.dataset.k; dir = isNum(key) ? -1 : 1; }
+    draw();
+  }));
+  draw();
+}
+const link = (href, text) => { const a = document.createElement('a'); a.href = href; a.textContent = text; return a; };
+const swatch = (color, text) => { const s = document.createElement('span'); const i = document.createElement('i'); i.className = 'fd-sw'; i.style.background = color; s.append(i, text); return s; };
+
+// ---------- settings (kept in this browser only) ----------
+const SKEY = 'firedash.settings.v1';
+const settings = Object.assign({ state: 'NY', home: '' }, (() => { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch (e) { return {}; } })());
+const saveSettings = () => { try { localStorage.setItem(SKEY, JSON.stringify(settings)); } catch (e) { /* private mode */ } };
+let STATES = null;   // [{state, fips, name, departments, incidents, status, loaded, message, history}]
+let STATE_BY_FIPS = {};
+async function loadStates(force) {
+  if (STATES && !force) return STATES;
+  const r = await fetch('api/states.json', { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  STATES = j.states; STATES.nfirs_files = j.nfirs_files;
+  STATE_BY_FIPS = Object.fromEntries(STATES.map((s) => [s.fips, s]));
+  return STATES;
+}
+const stateOf = (abbr) => (STATES || []).find((s) => s.state === abbr);
+async function requestLoad(abbr) {
+  const r = await fetch(`api/states/${abbr}/load`, { method: 'POST', headers: { 'X-Firedash': '1' } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json(); STATES = j.states; STATES.nfirs_files = j.nfirs_files;
+  STATE_BY_FIPS = Object.fromEntries(STATES.map((s) => [s.fips, s]));
+}
+// about 220k incidents a minute on the home server
+const loadMinutes = (s) => Math.max(1, Math.round((s.incidents || 0) / 220000) + 1);
+
+// ---------- NFIRS history: categories folded into 7 fixed color slots ----------
+// Colors follow the meaning of the NERIS categories (EMS = the medical blue, false alarms = the same green ...).
+const HCATS = ['Rescue & EMS', 'Service call', 'False alarm', 'Hazardous condition', 'Fire', 'Good intent', 'Other'];
+const hcat = (c) => HCATS.includes(c) ? c : c === 'Overpressure / explosion' ? 'Hazardous condition' : 'Other';
+const hColor = (c) => { const i = HCATS.indexOf(c); return i >= 0 ? `var(--c${i + 1})` : 'var(--chart-muted)'; };
+const NERIS_CAT = 'NERIS (all types)';
+const histColor = (c) => c === NERIS_CAT ? 'var(--chart-muted)' : hColor(c);
+function foldCats(by) { const o = {}; for (const [k, v] of Object.entries(by)) o[hcat(k)] = (o[hcat(k)] || 0) + v; return o; }
+
+// Yearly bars: NFIRS years by category, then the NERIS year as one muted bar.
+// Narrow bars (decades of years) label every fifth year so the labels never run together.
+const yearLabel = (y) => (bw) => bw > 34 ? String(y) : bw > 22 ? "'" + String(y).slice(2) : y % 5 === 0 ? (bw * 5 > 34 ? String(y) : "'" + String(y).slice(2)) : '';
+function historyBars(host, hist, nerisYear, nerisTotal, opts = {}) {
+  const have = new Map(hist.years.map((y) => [y.year, y]));
+  const first = hist.years[0].year, last = hist.years[hist.years.length - 1].year;
+  const data = [];
+  // every year in the range gets a slot, so a gap (years with no file loaded) shows as a gap
+  for (let yr = first; yr <= last; yr++) {
+    const y = have.get(yr);
+    data.push(y ? { key: String(yr), label: yearLabel(yr), long: `${yr} (NFIRS${yr < 1999 ? ', fires only' : ''})`, by_type: foldCats(y.by_cat) }
+                : { key: String(yr), label: yearLabel(yr), long: `${yr}`, by_type: {}, note: 'No NFIRS file loaded for this year', disabled: true });
+  }
+  if (nerisYear && nerisTotal) data.push({ key: String(nerisYear), label: yearLabel(nerisYear), long: `${nerisYear} so far (NERIS)`, by_type: { [NERIS_CAT]: nerisTotal }, note: 'Different system and categories; partial year' });
+  stackedBars(host, data, { order: [...HCATS, NERIS_CAT], color: histColor, pickHint: 'Click to see this year by month', ...opts });
+}
+// A category the whole state sent nothing for that year reads "not reported", not 0.
+function catCell(k) {
+  return (r) => {
+    if (r[k] >= 0) return fmt(r[k]);
+    const s = document.createElement('span'); s.className = 'fd-muted'; s.textContent = 'not reported';
+    s.title = 'The state sent no incidents of this kind to NFIRS this year'; return s;
+  };
+}
+function historyTable(host, hist) {
+  const cell = (y, cat) => y.by_cat[cat] || (y.reported && !y.reported.includes(cat) ? -1 : 0);
+  sortTable(host, [
+    { k: 'year', label: 'Year' },
+    { k: 'incidents', label: 'Incidents', num: true },
+    { k: 'departments', label: 'Depts reporting', num: true, opt: true },
+    { k: 'ems', label: 'Rescue & EMS', num: true, render: catCell('ems') },
+    { k: 'fire', label: 'Fire', num: true, render: catCell('fire') },
+    { k: 'false_alarm', label: 'False alarm', num: true, render: catCell('false_alarm') },
+    { k: 'avg_response', label: 'Avg response min', num: true, render: (r) => r.avg_response == null ? '—' : r.avg_response.toFixed(1) },
+  ], hist.years.map((y) => ({ ...y, year: String(y.year), ems: cell(y, 'Rescue & EMS'), fire: cell(y, 'Fire'), false_alarm: cell(y, 'False alarm') })), { sortKey: 'year', sortDir: -1 });
+}
+const historyNote = `NFIRS (the National Fire Incident Reporting System) was the national system until NERIS replaced it in January 2026. Its categories differ from NERIS's, so the ${'2026'} bar is shown in gray as a single total. Reporting to NFIRS was voluntary in many places, and what a state passed on changed over the years: some sent only fires, or fires and hazards, in early years (New York sent EMS calls only from 2014), and the 1980s–1990s releases (NFIRS 4.1) hold fires only. So a low year, or a missing category, can mean missing reports rather than fewer calls. A department's own call log is often higher than its NFIRS count: NFIRS holds only the reports that reached FEMA, and whole months are sometimes missing. Response time is alarm to first arrival, where both were recorded.`;
+const noHistory = () => `<section class="fd-card"><h2 class="fd-card-h">History before 2026</h2><p class="fd-card-sub">No NFIRS history is loaded for this ${'state'} yet. <a href="#/settings">Settings</a> explains how to add it.</p></section>`;
+
+// ---------- shared page bits ----------
+function header(meta, title, lede, extra = '') {
+  const refreshed = meta.refreshed ? 'Data refreshed ' + new Date(meta.refreshed).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : '';
+  const la = meta.last_attempt;
+  const stale = la && !la.ok ? `<p class="fd-stale">The last refresh (${esc(new Date(la.finished).toLocaleString())}) failed, so this is older data: ${esc(la.message)}</p>` : '';
+  const window_ = meta.months ? `${monthName(meta.months[0])} – ${monthName(meta.months[meta.months.length - 1])}` : '—';
+  return `<header><div class="fd-titlerow"><h1 class="fd-title">${esc(title)}</h1>${homeButton()}</div><p class="fd-lede">${lede}</p>
+    <p class="fd-note">Incidents cover ${window_}, from NERIS Public (published about 60 days late). Departments report voluntarily and unevenly, so these counts are a floor, not a total. ${refreshed}</p>${stale}${extra}</header>`;
+}
+function homeButton() {
+  const here = location.hash || '#/';
+  const isHome = settings.home === here;
+  return `<button class="fd-chip fd-home" id="btn-home" aria-pressed="${isHome}" title="Open this page when you visit the dashboard">${isHome ? '★ Your start page' : '☆ Make this my start page'}</button>`;
+}
+function wireHome() {
+  const b = $('#btn-home'); if (!b) return;
+  b.addEventListener('click', () => {
+    const here = location.hash || '#/';
+    settings.home = settings.home === here ? '' : here; saveSettings();
+    b.setAttribute('aria-pressed', settings.home === here); b.textContent = settings.home === here ? '★ Your start page' : '☆ Make this my start page';
+  });
+}
+const tile = (label, val, sub) => `<div class="fd-card"><div class="fd-tile-label">${label}</div><div class="fd-tile-val">${val}</div><div class="fd-tile-sub">${sub}</div></div>`;
+const card = (id, h, sub, extra = '') => `<section class="fd-card"><h2 class="fd-card-h">${h}</h2>${sub ? `<p class="fd-card-sub">${sub}</p>` : ''}${extra}<div class="fd-chart" id="${id}"></div></section>`;
+const statusLegend = (thr) => `<div class="fd-legend"><span><i class="fd-sw" style="background:var(--primary)"></i>Reporting (${thr}+ months)</span><span><i class="fd-sw" style="background:var(--warn)"></i>Partial</span><span><i class="fd-sw" style="background:var(--chart-muted)"></i>None yet</span></div>`;
+let CUR = 'NY';            // the state the page is showing
+let COUNTIES = [];         // [[fips, name]] for the county picker, from the search index
+function crumbs(parts) {
+  const nav = $('#crumbs');
+  nav.innerHTML = parts.map((p, i) => i < parts.length - 1 ? `<a href="${p.href}">${esc(p.label)}</a> ›` : `<span>${esc(p.label)}</span>`).join(' ');
+  if (COUNTIES.length) {
+    const sel = document.createElement('select');
+    sel.setAttribute('aria-label', 'Go to county');
+    sel.innerHTML = '<option value="">Go to county…</option>' + COUNTIES.map((c) => `<option value="${c[0]}">${esc(c[1])}</option>`).join('');
+    sel.addEventListener('change', () => { if (sel.value) location.hash = '#/county/' + sel.value; });
+    nav.append(' ', sel);
+  }
+}
+const stateCrumb = (st, name) => ({ label: name || (stateOf(st) || {}).name || st, href: '#/state/' + st });
+
+// ---------- search (departments, towns and counties in the current state) ----------
+const SEARCH = {};   // state -> index
+async function searchIndex(st) {
+  if (!SEARCH[st]) {
+    const r = await fetch(`api/search/${st}.json`);
+    SEARCH[st] = r.ok ? await r.json() : { departments: [], towns: [], counties: [] };
+  }
+  return SEARCH[st];
+}
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+function matchScore(text, q) {
+  const t = norm(text);
+  if (!q) return 0;
+  if (t === q) return 100;
+  if (t.startsWith(q)) return 80;
+  if ((' ' + t).includes(' ' + q)) return 60;
+  const words = q.split(' ');
+  return words.every((w) => t.includes(w)) ? 40 : 0;
+}
+function setupSearch() {
+  const box = $('#search'), list = $('#search-list');
+  let items = [], active = -1;
+  const close = () => { list.hidden = true; box.setAttribute('aria-expanded', 'false'); active = -1; };
+  const pick = (i) => { const it = items[i]; if (!it) return; close(); box.value = ''; box.blur(); location.hash = it.href; };
+  const render = () => {
+    list.replaceChildren(...items.map((it, i) => {
+      const li = document.createElement('li');
+      li.id = 'sr-' + i; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', i === active);
+      li.innerHTML = `<span class="fd-sr-kind">${esc(it.kind)}</span><span class="fd-sr-name">${esc(it.name)}</span><span class="fd-sr-sub">${esc(it.sub || '')}</span>`;
+      li.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(i); });
+      return li;
+    }));
+    if (!items.length && box.value.trim()) list.innerHTML = '<li class="fd-sr-none">No department, town or county matches.</li>';
+    list.hidden = !box.value.trim();
+    box.setAttribute('aria-expanded', String(!list.hidden));
+    box.setAttribute('aria-activedescendant', active >= 0 ? 'sr-' + active : '');
+  };
+  const run = async () => {
+    const q = norm(box.value);
+    if (!q) { items = []; render(); return; }
+    const idx = await searchIndex(CUR);
+    const out = [];
+    for (const [id, name, city, county] of idx.departments) {
+      const sc = Math.max(matchScore(name, q), matchScore(city, q) - 15);
+      if (sc) out.push({ sc: sc + 3, kind: 'Department', name, sub: [city, county].filter(Boolean).join(', '), href: '#/dept/' + id });
+    }
+    for (const [geoid, label, county, n] of idx.munis || []) {
+      const sc = Math.max(matchScore(label, q), matchScore(label.replace(/^\w+( \w+)? of /, ''), q));
+      if (sc) out.push({ sc: sc + 3, kind: label.split(' of ')[0], name: label, sub: `${county}, ${n} department${n === 1 ? '' : 's'}`, href: '#/muni/' + geoid });
+    }
+    for (const [town, n] of idx.towns) {
+      const sc = matchScore(town, q);
+      if (sc) out.push({ sc: sc + 2, kind: 'Place', name: town, sub: n ? `${n} department${n === 1 ? '' : 's'} based here` : 'Stations here', href: `#/town/${CUR}/${encodeURIComponent(town)}` });
+    }
+    for (const [fips, name] of idx.counties) {
+      const sc = matchScore(name, q);
+      if (sc) out.push({ sc: sc + 4, kind: 'County', name, sub: idx.state_name, href: '#/county/' + fips });
+    }
+    items = out.sort((a, b) => b.sc - a.sc || a.name.localeCompare(b.name)).slice(0, 12);
+    active = items.length ? 0 : -1;
+    render();
+  };
+  box.addEventListener('input', run);
+  box.addEventListener('focus', () => { searchIndex(CUR); if (box.value.trim()) run(); });
+  box.addEventListener('blur', () => setTimeout(close, 100));
+  box.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowDown') { active = Math.min(items.length - 1, active + 1); render(); ev.preventDefault(); }
+    else if (ev.key === 'ArrowUp') { active = Math.max(0, active - 1); render(); ev.preventDefault(); }
+    else if (ev.key === 'Enter') { pick(active >= 0 ? active : 0); ev.preventDefault(); }
+    else if (ev.key === 'Escape') { close(); box.blur(); }
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === '/' && document.activeElement !== box && !/input|select|textarea/i.test(document.activeElement.tagName)) { ev.preventDefault(); box.focus(); }
+  });
+}
+async function setState(st) {
+  if (st && st !== CUR) { CUR = st; COUNTIES = []; }
+  const name = (stateOf(CUR) || {}).name || CUR;
+  $('#search').placeholder = `Search ${name}: department, town or county`;
+  if (!COUNTIES.length) { try { COUNTIES = (await searchIndex(CUR)).counties; } catch (e) { /* picker is optional */ } }
+}
+
+// ---------- views ----------
+let redraw = () => {};
+let seq = 0;
+let poll = null;
+async function getJSON(url) {
+  const my = seq;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(r.status === 404 ? 'not found' : 'HTTP ' + r.status);
+  const j = await r.json();
+  if (my !== seq) throw { stale: true };   // the user moved on while this loaded
+  return j;
+}
+
+// A state that hasn't been loaded: offer to load it, and show progress while it loads.
+function notLoaded(st) {
+  const s = stateOf(st) || { state: st, name: st };
+  crumbs([{ label: s.name }]);
+  document.title = 'Fire departments — ' + s.name;
+  const V = $('#view');
+  const busy = s.status === 'queued' || s.status === 'loading';
+  V.innerHTML = `<header><h1 class="fd-title">Fire departments — ${esc(s.name)}</h1>
+    <p class="fd-lede">${busy ? `Loading ${esc(s.name)} from NERIS now. This page opens by itself when it's done (about ${loadMinutes(s)} min).`
+      : s.status === 'failed' ? `The last attempt to load ${esc(s.name)} failed: ${esc(s.message || '')}`
+      : `${esc(s.name)} isn't loaded on this dashboard yet. Loading downloads its ${fmt(s.departments)} departments and ${fmt(s.incidents)} incidents from NERIS (about ${loadMinutes(s)} min), and it is then refreshed every night.`}</p></header>
+    <div>${busy ? '<div class="fd-progress" role="progressbar" aria-label="Loading"><i></i></div>' : `<button class="fd-btn" id="btn-load">Load ${esc(s.name)}</button>`} <a href="#/settings" class="fd-muted" style="margin-left:10px">Settings</a></div>`;
+  const b = $('#btn-load');
+  if (b) b.addEventListener('click', async () => { b.disabled = true; b.textContent = 'Starting…'; try { await requestLoad(st); } catch (e) { b.textContent = 'Could not start: ' + e.message; return; } route(); });
+  if (busy) watchLoad(st);
+}
+function watchLoad(st) {
+  clearInterval(poll);
+  poll = setInterval(async () => {
+    try {
+      await loadStates(true);
+      const s = stateOf(st);
+      if (!s || (s.status !== 'queued' && s.status !== 'loading')) { clearInterval(poll); SEARCH[st] = null; COUNTIES = []; route(); }
+    } catch (e) { /* keep waiting */ }
+  }, 5000);
+}
+
+async function viewState(st) {
+  await loadStates();
+  const s = stateOf(st);
+  if (!s) throw new Error('unknown state');
+  await setState(st);
+  if (s.status !== 'ok' && !(s.status === 'failed' && s.loaded)) { notLoaded(st); return; }
+  const data = await getJSON(`api/state/${st}.json`);
+  const { meta } = data;
+  const SN = meta.state_name;
+  crumbs([{ label: SN }]);
+  document.title = 'Fire departments — ' + SN;
+  const V = $('#view');
+  if (!meta.year) { V.innerHTML = header(meta, 'Fire departments — ' + SN, 'No incidents yet.'); wireHome(); return; }
+  const C = data.counties;
+  const sum = (k) => C.reduce((a, c) => a + (c[k] || 0), 0);
+  const inc = sum('incidents'), deps = sum('departments'), rep = sum('reporting');
+  const rank = data.states.findIndex((d) => d.state === st);
+  const top = [...C].sort((a, b) => b.incidents - a.incidents)[0];
+  const H = data.history;
+  V.innerHTML = header(meta, 'Fire departments — ' + SN,
+    `<b>${fmt(inc)}</b> incidents reported to NERIS by ${esc(SN)} departments so far in ${meta.year}. <b>${fmt(rep)}</b> of <b>${fmt(deps)}</b> departments (${pct(rep, deps)}) have reported at least one${top && top.incidents ? `; <b>${esc(top.county)}</b> reported the most` : ''}.`) +
+    `<section class="fd-tiles">
+      ${tile('Departments', fmt(deps), `In NERIS for ${esc(SN)}`)}
+      ${tile(`Incidents, ${meta.year} to date`, fmt(inc), rank >= 0 ? `#${rank + 1} among the states` : 'All incident types')}
+      ${tile('Departments reporting', fmt(rep), `${fmt(sum('full'))} reported in ${meta.reporting_threshold}+ months`)}
+      ${tile('Volunteer firefighters', fmt(sum('volunteer_ff')), `plus ${fmt(sum('career_ff'))} career full-time`)}
+      ${tile('Counties', fmt(C.filter((c) => c.departments).length), 'with NERIS departments')}
+    </section>
+    <div class="fd-grid2">
+      ${card('chart-months', 'Incidents by month', `Statewide, by incident category`, legendCats(CATS))}
+      ${card('chart-types', 'What departments respond to', `Statewide incidents in ${meta.year} by category`)}
+    </div>
+    ${H ? `<div class="fd-grid2">
+      ${card('chart-hist', 'Incidents by year', `${H.years[0].year}–${H.years[H.years.length - 1].year} from NFIRS, then ${meta.year} so far from NERIS`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor))}
+      <section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">NFIRS incidents statewide</p><div id="tbl-hist" class="fd-scroll"></div></section>
+    </div>` : noHistory()}
+    <div class="fd-grid2">
+      ${card('chart-counties', 'Incidents by county', 'Click a county to see its departments. Bar color shows the share of departments reporting.',
+        '<div class="fd-legend"><span><i class="fd-sw" style="background:var(--primary)"></i>Half or more reporting</span><span><i class="fd-sw" style="background:var(--warn)"></i>Under half</span><span><i class="fd-sw" style="background:var(--chart-muted)"></i>None</span></div>')}
+      <div style="display:flex;flex-direction:column;gap:var(--gap)">
+        ${card('chart-top', 'Busiest departments', 'Top 25 statewide by incidents; click one for details')}
+        ${card('chart-states', `${esc(SN)} among the states`, rank >= 0 ? `${esc(SN)} ranks <b>#${rank + 1}</b> for NERIS incidents. Top 15 states shown.` : 'Top 15 states shown.')}
+      </div>
+    </div>
+    <section class="fd-card"><h2 class="fd-card-h">All counties</h2><p class="fd-card-sub">Staffing comes from each department's own NERIS profile. Click a column to sort.</p><div id="tbl"></div></section>
+    <details class="fd-details"><summary>About this data</summary>
+      <p>Department profiles, stations, units and incidents come from NERIS Public, run by UL's Fire Safety Research Institute with the U.S. Fire Administration. This page refreshes from NERIS every night.</p>
+      ${H ? `<p>${historyNote}</p>` : ''}
+      <p>Departments are placed in counties by the county code in their NERIS ID.</p>
+      <p>"Reporting" means a department reported incidents in at least ${meta.reporting_threshold} of the ${meta.months.length} months so far this year.</p></details>`;
+  wireHome();
+  const monthly = meta.months.map((mo) => ({ month: mo, by_type: {} }));
+  const idx = Object.fromEntries(meta.months.map((m, i) => [m, i]));
+  const label = (t) => ({ MEDICAL: 'Medical', PUBSERV: 'Public service', NOEMERG: 'No emergency / false alarm', HAZSIT: 'Hazardous situation', FIRE: 'Fire', RESCUE: 'Rescue', LAWENFORCE: 'Law enforcement' }[t] || t || 'Unknown');
+  data.monthly.forEach((r) => { if (r.month in idx) monthly[idx[r.month]].by_type[label(r.type_top)] = (monthly[idx[r.month]].by_type[label(r.type_top)] || 0) + r.incidents; });
+  const cRows = C.filter((c) => c.departments);
+  const cColor = (c) => !c.reporting ? 'var(--chart-muted)' : c.reporting / c.departments >= 0.5 ? 'var(--primary)' : 'var(--warn)';
+  redraw = () => {
+    stackedMonths($('#chart-months'), monthly);
+    if (H) historyBars($('#chart-hist'), H, meta.year, inc);
+    const tt = data.types.reduce((a, d) => a + d.incidents, 0);
+    hbars($('#chart-types'), [...data.types].sort((a, b) => b.incidents - a.incidents).map((d) => ({ label: d.category, v: d.incidents, color: catColor(d.category), tip: [d.category, fmt(d.incidents) + ' incidents', pct(d.incidents, tt) + ' of all'] })), 'Bar chart of statewide incidents by category', 24);
+    hbars($('#chart-counties'), [...cRows].sort((a, b) => b.incidents - a.incidents).map((c) => ({
+      label: c.county, v: c.incidents, color: cColor(c), href: '#/county/' + c.fips,
+      tip: [c.county, fmt(c.incidents) + ' incidents', `${c.reporting} of ${c.departments} departments reporting`] })), `Bar chart of incidents by ${SN} county`, 17);
+    hbars($('#chart-top'), data.top_departments.map((d) => ({
+      label: `${d.short} (${d.county.replace(/ County$/, '')})`, v: d.incidents, color: statusColor(d.status), href: '#/dept/' + d.neris_id,
+      tip: [d.department, d.county, fmt(d.incidents) + ' incidents', d.months_reported + ' months with incidents'] })), `Bar chart of the 25 busiest departments in ${SN}`, 18);
+    hbars($('#chart-states'), data.states.slice(0, 15).map((d) => ({
+      label: d.state_name, v: d.incidents, color: d.state === st ? 'var(--primary)' : 'var(--chart-muted)',
+      href: '#/state/' + d.state,
+      tip: [d.state_name, fmt(d.incidents) + ' incidents', fmt(d.departments) + ' departments in NERIS'] })), `Bar chart of the 15 states with the most NERIS incidents, ${SN} highlighted`, 20);
+  };
+  redraw();
+  if (H) historyTable($('#tbl-hist'), H);
+  sortTable($('#tbl'), [
+    { k: 'county', label: 'County', render: (r) => link('#/county/' + r.fips, r.county) },
+    { k: 'departments', label: 'Departments', num: true },
+    { k: 'reporting', label: 'Reporting', num: true },
+    { k: 'share', label: '% reporting', num: true, render: (r) => r.share === null ? '—' : r.share + '%' },
+    { k: 'incidents', label: `Incidents ${meta.year}`, num: true },
+    { k: 'per_dept', label: 'Per reporting dept', num: true, opt: true },
+    { k: 'volunteer_ff', label: 'Volunteers', num: true },
+    { k: 'career_ff', label: 'Career FT', num: true },
+  ], cRows.map((c) => ({ ...c, share: c.departments ? Math.round(100 * c.reporting / c.departments) : null, per_dept: c.reporting ? Math.round(c.incidents / c.reporting) : null })), { sortKey: 'incidents' });
+}
+
+// Department table shared by the county and town views
+function deptTable(host, depts, meta, { showCounty = false, showBased = false } = {}) {
+  sortTable(host, [
+    { k: 'department', label: 'Department', wrap: true, render: (r) => link('#/dept/' + r.neris_id, r.department) },
+    ...(showBased ? [{ k: 'based', label: 'Here', render: (r) => r.based_here ? 'Based here' : 'Station here' }] : []),
+    ...(showCounty ? [{ k: 'county', label: 'County', opt: true }] : []),
+    ...(meta.state === 'NY' ? [{ k: 'nys_fdid', label: 'NYS FDID', opt: true }] : []),
+    { k: 'type', label: 'Type', opt: true },
+    { k: 'stations_listed', label: 'Stations', num: true },
+    { k: 'stations_with_apparatus', label: 'With apparatus', num: true },
+    { k: 'units', label: 'Units', num: true, opt: true },
+    { k: 'volunteer_ff', label: 'Volun­teers', num: true },
+    { k: 'career_ff', label: 'Career FT', num: true },
+    { k: 'incidents', label: `Incidents ${meta.year}`, num: true },
+    { k: 'months_reported', label: 'Months reported', num: true },
+    { k: 'last_call', label: 'Last incident' },
+    { k: 'status', label: 'Status', render: (r) => swatch(statusColor(r.status), r.status) },
+  ], depts.map((d) => ({ ...d, based: d.based_here ? 0 : 1 })), { sortKey: 'incidents' });
+}
+
+async function viewCounty(fips) {
+  await loadStates();
+  const s = STATE_BY_FIPS[fips.slice(0, 2)];
+  if (!s) throw new Error('not found');
+  await setState(s.state);
+  if (s.status !== 'ok' && !(s.status === 'failed' && s.loaded)) { notLoaded(s.state); return; }
+  const data = await getJSON(`api/county/${fips}.json`);
+  const { meta, departments: depts } = data;
+  const name = meta.county, SN = meta.state_name;
+  crumbs([stateCrumb(s.state, SN), { label: name }]);
+  document.title = `Fire departments — ${name}, ${s.state}`;
+  const V = $('#view');
+  if (!meta.year || !depts.length) { V.innerHTML = header(meta, `Fire departments — ${name}, ${s.state}`, 'No NERIS departments in this county yet.'); wireHome(); return; }
+  const sum = (k) => depts.reduce((a, d) => a + (num(d[k]) || 0), 0);
+  const inc = sum('incidents'), rep = depts.filter((d) => d.incidents > 0).length;
+  const top = depts.reduce((a, d) => (!a || d.incidents > a.incidents) ? d : a, null);
+  const nys = data.nys_only.map((r) => `${r.name} (${r.fdid})`);
+  const H = data.history;
+  V.innerHTML = header(meta, `Fire departments — ${name}, ${s.state}`,
+    inc ? `<b>${esc(top.department)}</b> handled <b>${pct(top.incidents, inc)}</b> of the county's <b>${fmt(inc)}</b> incidents reported to NERIS so far in ${meta.year}, and <b>${fmt(rep)}</b> of <b>${fmt(depts.length)}</b> departments have reported at least one incident.`
+        : `None of the county's ${fmt(depts.length)} departments have reported incidents to NERIS in ${meta.year} yet.`) +
+    `<section class="fd-tiles">
+      ${tile('Departments', fmt(depts.length), `In NERIS for ${esc(name)}`)}
+      ${tile(`Incidents, ${meta.year} to date`, fmt(inc), data.rank ? `#${data.rank} of ${data.rank_of} ${s.state} counties` : 'All incident types')}
+      ${tile('Departments reporting', fmt(rep), `${fmt(depts.filter((d) => d.status === 'Reporting').length)} reported in ${meta.reporting_threshold}+ months`)}
+      ${tile('Volunteer firefighters', fmt(sum('volunteer_ff')), `plus ${fmt(sum('career_ff'))} career full-time`)}
+      ${tile('Stations with apparatus', fmt(sum('stations_with_apparatus')), `${fmt(sum('stations_listed'))} stations listed, placeholders removed`)}
+    </section>
+    <div class="fd-grid2">
+      ${card('chart-depts', 'Incidents by department', `Reported to NERIS in ${meta.year}; click a department for its calls month by month`, statusLegend(meta.reporting_threshold))}
+      ${card('chart-coverage', 'Reporting coverage by month', 'Incidents per department per month; an empty square means nothing was reported that month')}
+    </div>
+    <div class="fd-grid2">
+      ${card('chart-types', 'What departments respond to', `${esc(name)} incidents in ${meta.year} by category`)}
+      ${H ? card('chart-hist', 'Incidents by year', `${H.years[0].year}–${H.years[H.years.length - 1].year} from NFIRS, then ${meta.year} so far from NERIS`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor)) : ''}
+    </div>
+    ${H ? `<section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">NFIRS incidents from ${esc(name)} departments</p><div id="tbl-hist" class="fd-scroll"></div></section>` : noHistory()}
+    <section class="fd-card"><h2 class="fd-card-h">All ${esc(name)} departments</h2><p class="fd-card-sub">Staffing and stations come from each department's own NERIS profile; blanks mean the department hasn't filled that in. Click a column to sort, or a name for details.</p><div id="tbl"></div></section>
+    <details class="fd-details"><summary>About this data</summary>
+      ${s.state === 'NY' ? `<p>NYS FDIDs come from the NYS DHSES Office of Fire Prevention and Control fire department directory, matched to NERIS by department name. ${nys.length ? 'In the state directory but not matched to NERIS: ' + esc(nys.join(', ')) + '.' : ''}</p>` : ''}
+      ${H ? `<p>${historyNote} NFIRS departments are placed in this county by the county in their NFIRS listing or by their match to a NERIS department.</p>` : ''}
+      <p>"Stations" counts each department's NERIS station entries after dropping placeholders (such as "Non dispatched" or "Mutual Aid", or an address that is only a ZIP code) and duplicate entries at the same address. "With apparatus" counts stations with at least one unit assigned in NERIS; it is blank when the department hasn't assigned any units.</p>
+      <p>"Months reported" counts the months with at least one incident. A department that reports nothing for a quiet month can look partial, and one with a reporting backlog can catch up later.</p></details>`;
+  wireHome();
+  const order = [...depts].sort((a, b) => b.incidents - a.incidents);
+  const val = new Map(data.monthly.map((d) => [d.neris_id + '|' + d.month, d.incidents]));
+  redraw = () => {
+    hbars($('#chart-depts'), order.map((d) => ({ label: d.short, v: d.incidents, color: statusColor(d.status), href: '#/dept/' + d.neris_id,
+      tip: [d.department, fmt(d.incidents) + ' incidents', d.months_reported + ' months with incidents', 'Last incident ' + (d.last_call || 'none')] })),
+      `Bar chart of ${meta.year} incidents for each ${name} fire department`, 18);
+    coverage($('#chart-coverage'), meta.months, order.map((d) => ({ id: d.neris_id, label: d.short, name: d.department })), val, (d) => '#/dept/' + d.id);
+    const tt = data.types.reduce((a, d) => a + d.incidents, 0);
+    hbars($('#chart-types'), [...data.types].sort((a, b) => b.incidents - a.incidents).map((d) => ({ label: d.category, v: d.incidents, color: catColor(d.category), tip: [d.category, fmt(d.incidents) + ' incidents', pct(d.incidents, tt) + ' of all'] })), 'Bar chart of incidents by category', 24);
+    if (H) historyBars($('#chart-hist'), H, meta.year, inc);
+  };
+  redraw();
+  if (H) historyTable($('#tbl-hist'), H);
+  deptTable($('#tbl'), depts, meta);
+}
+
+// A place: either a place name departments give as their address (#/town/NY/Port%20Ewen) or a
+// municipality from Census boundaries (#/muni/3611124691, the Town of Esopus).
+async function viewTown(st, town, geoid) {
+  await loadStates();
+  const s = geoid ? STATE_BY_FIPS[geoid.slice(0, 2)] : stateOf(st);
+  if (!s) throw new Error('not found');
+  st = s.state;
+  await setState(st);
+  if (s.status !== 'ok' && !(s.status === 'failed' && s.loaded)) { notLoaded(st); return; }
+  const data = await getJSON(geoid ? `api/muni/${geoid}.json` : `api/town/${st}.json?name=${encodeURIComponent(town)}`);
+  const { meta, departments: depts } = data, H = data.history;
+  if (geoid) town = meta.town;
+  crumbs([stateCrumb(st, meta.state_name), ...(geoid && meta.county_fips ? [{ label: meta.county_name, href: '#/county/' + meta.county_fips }] : []), { label: town }]);
+  document.title = `Fire departments — ${town}, ${st}`;
+  const V = $('#view');
+  const based = depts.filter((d) => d.based_here), inc = depts.reduce((a, d) => a + d.incidents, 0);
+  const incBased = based.reduce((a, d) => a + d.incidents, 0);
+  const where = geoid
+    ? `<p class="fd-card-sub">Departments are placed in ${esc(town)} by their location on the NERIS map, inside the Census Bureau's boundary for ${esc(town)}. A department that covers part of ${esc(town)} from a station outside it isn't counted.</p>
+       ${data.places && data.places.length ? `<p>Addresses here: ${data.places.map((p) => `<a href="#/town/${st}/${encodeURIComponent(titleCase(p))}">${esc(titleCase(p))}</a>`).join(', ')}</p>` : ''}`
+    : `<p class="fd-card-sub">This page goes by the town departments and stations give in their NERIS address. A hamlet or village address belongs to a larger town or city${data.part_of && data.part_of.length ? '' : ', but none could be placed for this one'}.</p>
+       ${data.part_of && data.part_of.length ? `<p>Part of ${data.part_of.map((m) => `<a href="#/muni/${m.geoid}">${esc(m.label)}</a>`).join(', ')}</p>` : ''}`;
+  const counties = [...new Set(depts.map((d) => d.county).filter(Boolean))];
+  V.innerHTML = header(meta, `Fire departments — ${town}, ${st}`,
+    `${based.length ? `<b>${fmt(based.length)}</b> department${based.length === 1 ? ' is' : 's are'} based in ${esc(town)}` : `No department lists ${esc(town)} as its home`}${depts.length > based.length ? `, and <b>${fmt(depts.length - based.length)}</b> more ${depts.length - based.length === 1 ? 'has a station' : 'have stations'} here` : ''}. Together they reported <b>${fmt(inc)}</b> incidents to NERIS in ${meta.year}.`) +
+    `<div class="fd-grid2">${card('chart-depts', 'Incidents by department', `Reported to NERIS in ${meta.year}; click a department for details`, statusLegend(meta.reporting_threshold))}
+      <section class="fd-card"><h2 class="fd-card-h">Where this is</h2>${where}
+        <p>${counties.map((c) => { const d = depts.find((x) => x.county === c); return `<a href="#/county/${d.fips}">${esc(c)}</a>`; }).join(', ')}</p></section></div>
+    ${H ? `<div class="fd-grid2">
+      ${card('chart-hist', 'Incidents by year', `${H.years[0].year}–${H.years[H.years.length - 1].year} from NFIRS, then ${meta.year} so far from NERIS`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor))}
+      <section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">NFIRS incidents from the ${fmt(H.matched)} department${H.matched === 1 ? '' : 's'} based here and matched to NFIRS</p><div id="tbl-hist" class="fd-scroll"></div></section>
+    </div>` : ''}
+    <section class="fd-card"><h2 class="fd-card-h">Departments in ${esc(town)}</h2><p class="fd-card-sub">Click a column to sort, or a name for details.</p><div id="tbl"></div></section>
+    ${H ? `<details class="fd-details"><summary>About this data</summary><p>${historyNote}</p></details>` : ''}`;
+  wireHome();
+  const order = [...depts].sort((a, b) => b.incidents - a.incidents);
+  redraw = () => {
+    hbars($('#chart-depts'), order.map((d) => ({ label: d.short, v: d.incidents, color: statusColor(d.status), href: '#/dept/' + d.neris_id,
+      tip: [d.department, d.based_here ? 'Based here' : 'Has a station here', fmt(d.incidents) + ' incidents'] })), `Bar chart of incidents for departments in ${town}`, 18);
+    if (H) historyBars($('#chart-hist'), H, meta.year, incBased);
+  };
+  redraw();
+  if (H) historyTable($('#tbl-hist'), H);
+  deptTable($('#tbl'), depts, meta, { showCounty: counties.length > 1, showBased: depts.length > based.length });
+}
+
+async function viewDept(id, month, hyear) {
+  await loadStates();
+  const s = STATE_BY_FIPS[id.slice(2, 4)];
+  if (s) await setState(s.state);
+  const data = await getJSON(`api/dept/${id}.json` + (month ? `?month=${month}` : ''));
+  const { meta, department: d } = data;
+  crumbs([stateCrumb(meta.state, meta.state_name), ...(d.fips && d.county ? [{ label: d.county, href: '#/county/' + d.fips }] : []), { label: d.department || d.name }]);
+  document.title = d.department || d.name;
+  const V = $('#view');
+  if (!meta.year || !data.detail) { V.innerHTML = header(meta, d.department || d.name, 'No incident data yet.'); wireHome(); return; }
+  const X = data.detail, H = data.history;
+  const period = month ? monthName(month) : `${meta.year} to date`;
+  const go = (m) => { location.hash = `#/dept/${id}` + (m && m !== month ? '/' + m : ''); };
+  const ff = [d.volunteer_ff ? `${fmt(d.volunteer_ff)} volunteer` : '', d.career_ff ? `${fmt(d.career_ff)} career full-time` : '', d.career_pt ? `${fmt(d.career_pt)} career part-time` : ''].filter(Boolean).join(', ') || 'not listed';
+  const aidGiven = X.aid.filter((a) => /given/i.test(a.label)).reduce((a, x) => a + x.n, 0);
+  const aidRec = X.aid.filter((a) => /received/i.test(a.label)).reduce((a, x) => a + x.n, 0);
+  const placeholderCount = data.stations.filter((x) => x.placeholder).length;
+  let hy = H && hyear && H.years.some((y) => String(y.year) === hyear) ? hyear : null;
+  V.innerHTML = header(meta, d.department,
+    `${esc(d.type || 'Fire')} department in ${esc(d.city || '')}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}. ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`) +
+    `<div class="fd-chips" role="group" aria-label="Show period"><button class="fd-chip" aria-pressed="${!month}" data-m="">All of ${meta.year}</button>${meta.months.map((m) =>
+      `<button class="fd-chip" aria-pressed="${m === month}" data-m="${m}">${monthName(m, 'short')}</button>`).join('')}</div>
+    <section class="fd-tiles">
+      ${tile(`Incidents, ${esc(period)}`, fmt(X.incidents), month ? `of ${fmt(d.incidents_year)} in ${meta.year}` : 'All incident types')}
+      ${tile('Typical call length', X.median_minutes === null ? '—' : X.median_minutes + ' min', 'Median, from dispatch to clear')}
+      ${tile('Units per call', X.avg_units === null ? '—' : X.avg_units, 'Average units responding')}
+      ${tile('Mutual aid', `${fmt(aidGiven)} / ${fmt(aidRec)}`, 'Calls with aid given / received')}
+      ${tile('Fires', fmt(X.fires.n), X.fires.displaced ? `${fmt(X.fires.displaced)} people displaced` : 'Fire incidents')}
+    </section>
+    <div class="fd-grid2">
+      ${card('chart-months', 'Incidents by month', 'By incident category; click a month to show only that month below', legendCats(CATS))}
+      <section class="fd-card"><h2 class="fd-card-h">Month by month</h2><p class="fd-card-sub">Click a row to show that month</p><div id="tbl-months"></div></section>
+    </div>
+    <div class="fd-grid2">
+      ${card('chart-types', 'Most common call types', `${esc(period)}, top 15 of ${fmt(X.incidents)} incidents`)}
+      ${card('chart-heat', 'When calls come in', `${esc(period)}, by day of week and hour (local time)`)}
+    </div>
+    <div class="fd-grid3">
+      ${card('chart-loc', 'Where', 'Location type, top 10')}
+      ${card('chart-act', 'What crews did', 'Actions and tactics recorded, top 10 (a call can have several)')}
+      ${card('chart-dur', 'How long calls took', X.durations_missing ? `${fmt(X.durations_missing)} calls had no recorded length` : 'Dispatch to clear')}
+    </div>
+    <div class="fd-grid3">
+      ${card('chart-aid', 'Mutual aid', 'Calls by aid direction')}
+      ${card('chart-agency', 'Other agencies on scene', 'Non-fire agencies recorded on calls')}
+      ${card('chart-fire', 'Fire calls', X.fires.n ? `Building damage and smoke alarms on ${fmt(X.fires.n)} fire calls, where recorded` : 'No fire calls in this period')}
+    </div>
+    <section class="fd-card"><h2 class="fd-card-h">Most recent calls</h2><p class="fd-card-sub">${esc(period)}, newest first (up to 100). NERIS Public has no addresses or narratives.</p><div id="tbl-recent"></div></section>
+    ${H ? `<h2 class="fd-section">History before ${meta.year} <span class="fd-muted">NFIRS, as ${esc(titleCase(H.fd.name || ''))}${H.fd.fdid ? ' (FDID ' + esc(H.fd.fdid) + ')' : ''}</span></h2>
+    <div class="fd-grid2">
+      ${card('chart-hist', 'Incidents by year', `NFIRS ${H.years[0].year}–${H.years[H.years.length - 1].year}, then ${meta.year} so far from NERIS. Click a year to see its months.`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor))}
+      ${card('chart-hmonths', hy ? `${hy} by month` : 'Pick a year', hy ? `NFIRS incidents in ${hy}` : 'Click a year in the chart or table to see it month by month')}
+    </div>
+    <div class="fd-grid2">
+      <section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">Click a row to see that year by month</p><div id="tbl-hist" class="fd-scroll"></div></section>
+      ${card('chart-htypes', 'Most common incident types', `All NFIRS years, top 15`)}
+    </div>` : `<section class="fd-card"><h2 class="fd-card-h">History before ${meta.year}</h2><p class="fd-card-sub">${d.nfirs_fdid ? 'No NFIRS incidents found for this department.' : 'This department isn\'t matched to an NFIRS department, or no NFIRS history is loaded for this state yet.'}</p></section>`}
+    <div class="fd-grid2">
+      <section class="fd-card"><h2 class="fd-card-h">Department profile</h2><p class="fd-card-sub">From the department's own NERIS profile</p>
+        <dl class="fd-kv">
+          <dt>NERIS ID</dt><dd>${esc(d.neris_id)}</dd>${meta.state === 'NY' ? `<dt>NYS FDID</dt><dd>${esc(d.nys_fdid || '—')}</dd>` : ''}<dt>NFIRS FDID</dt><dd>${esc(d.nfirs_fdid || '—')}</dd>
+          <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Address</dt><dd>${esc([d.address, d.city].filter(Boolean).join(', ') || '—')}</dd>
+          <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)}</dd>
+          <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
+          <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
+          ${d.website ? `<dt>Website</dt><dd><a href="${esc(/^https?:\/\//i.test(d.website) ? d.website : 'https://' + d.website)}" rel="noopener noreferrer" target="_blank">${esc(d.website)}</a></dd>` : ''}
+        </dl></section>
+      <section class="fd-card"><h2 class="fd-card-h">Stations in NERIS</h2><p class="fd-card-sub">${placeholderCount ? `${placeholderCount} placeholder ${placeholderCount === 1 ? 'entry is' : 'entries are'} struck through and not counted.` : 'As listed in NERIS.'}</p><div id="tbl-stations"></div></section>
+    </div>`;
+  wireHome();
+  V.querySelectorAll('.fd-chip[data-m]').forEach((b) => b.addEventListener('click', () => go(b.dataset.m || null)));
+  const months = data.monthly;
+  const pickYear = (y) => {
+    if (!H || String(y) === String(meta.year)) return;
+    hy = hy === String(y) ? null : String(y);
+    const c = $('#chart-hmonths').closest('.fd-card');
+    c.querySelector('.fd-card-h').textContent = hy ? `${hy} by month` : 'Pick a year';
+    c.querySelector('.fd-card-sub').textContent = hy ? `NFIRS incidents in ${hy}` : 'Click a year in the chart or table to see it month by month';
+    history.replaceState(null, '', `#/dept/${id}${month ? '/' + month : ''}${hy ? '?year=' + hy : ''}`);
+    redrawHist();
+  };
+  const redrawHist = () => {
+    if (!H) return;
+    historyBars($('#chart-hist'), H, meta.year, d.incidents_year, { selected: hy, onPick: pickYear });
+    const host = $('#chart-hmonths');
+    if (hy) {
+      const byM = Object.fromEntries(H.months.filter((m) => m.month.startsWith(hy)).map((m) => [m.month, m.n]));
+      const rows = Array.from({ length: 12 }, (_, i) => `${hy}-${String(i + 1).padStart(2, '0')}`).map((mo) => ({ month: mo, by_type: { Incidents: byM[mo] || 0 } }));
+      stackedMonths(host, rows, { order: ['Incidents'], color: () => 'var(--primary)' });
+    } else host.innerHTML = '<div class="fd-muted" style="font-size:13px;padding:30px 0;text-align:center">No year picked</div>';
+  };
+  redraw = () => {
+    stackedMonths($('#chart-months'), months, { selected: month, onPick: go });
+    hbars($('#chart-types'), X.types.map((t) => ({ label: t.label, v: t.n, color: catColor(t.category), tip: [t.label, t.category, fmt(t.n) + ' incidents', pct(t.n, X.incidents) + ' of calls'] })), 'Bar chart of the most common call types', 20);
+    heatmap($('#chart-heat'), X.heat);
+    const simple = (hid, rows, aria, color = 'var(--primary)', total = X.incidents) => hbars($('#' + hid), rows.map((r) => ({ label: r.label, v: r.n, color, tip: [r.label, fmt(r.n) + ' calls', ...(total ? [pct(r.n, total) + ' of calls'] : [])] })), aria, 20);
+    simple('chart-loc', X.locations, 'Bar chart of location types');
+    simple('chart-act', X.actions, 'Bar chart of actions and tactics');
+    simple('chart-dur', X.durations, 'Bar chart of call lengths');
+    simple('chart-aid', X.aid, 'Bar chart of mutual aid');
+    simple('chart-agency', X.agencies, 'Bar chart of other agencies');
+    const fireRows = [...X.fires.building_damage.map((r) => ({ label: 'Damage: ' + r.label.toLowerCase(), n: r.n })), ...X.fires.smoke_alarm.map((r) => ({ label: 'Smoke alarm: ' + r.label.toLowerCase(), n: r.n }))];
+    simple('chart-fire', fireRows, 'Bar chart of building damage and smoke alarm status on fire calls', 'var(--c5)', X.fires.n);
+    if (H) {
+      redrawHist();
+      const tot = H.types.reduce((a, t) => a + t.n, 0);
+      hbars($('#chart-htypes'), H.types.map((t) => ({ label: t.label, v: t.n, color: hColor(hcat(t.category)), tip: [t.label, `${t.category} (NFIRS ${t.code || '—'})`, fmt(t.n) + ' incidents'] })), 'Bar chart of the most common NFIRS incident types', 20);
+    }
+  };
+  redraw();
+  sortTable($('#tbl-months'), [
+    { k: 'month', label: 'Month', render: (r) => monthName(r.month) },
+    { k: 'incidents', label: 'Incidents', num: true },
+    { k: 'medical', label: 'Medical', num: true },
+    { k: 'fire', label: 'Fire', num: true },
+    { k: 'avg_minutes', label: 'Avg min', num: true },
+    { k: 'avg_units', label: 'Units per call', num: true, opt: true, render: (r) => r.avg_units ?? '—' },
+    { k: 'aid_given', label: 'Aid given', num: true },
+    { k: 'aid_received', label: 'Aid rec’d', num: true },
+  ], months.map((m) => ({ ...m, medical: m.by_type['Medical'] || 0, fire: m.by_type['Fire'] || 0 })), { sortKey: 'month', sortDir: 1, rowClass: (r) => r.month === month ? 'fd-sel' : '' });
+  $('#tbl-months').addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tbody tr'); if (!tr) return;
+    const m = months.find((x) => monthName(x.month) === tr.cells[0].textContent); if (m) go(m.month);
+  });
+  if (H) {
+    historyTable($('#tbl-hist'), H);
+    $('#tbl-hist').addEventListener('click', (ev) => { const tr = ev.target.closest('tbody tr'); if (tr) pickYear(tr.cells[0].textContent); });
+  }
+  sortTable($('#tbl-recent'), [
+    { k: 'time', label: 'Call time' },
+    { k: 'type', label: 'Type', wrap: true, render: (r) => swatch(catColor(r.category), r.type) },
+    { k: 'location', label: 'Location type', wrap: true },
+    { k: 'minutes', label: 'Minutes', num: true },
+    { k: 'units', label: 'Units', num: true },
+    { k: 'aid', label: 'Mutual aid' },
+  ], X.recent, { sortKey: 'time' });
+  sortTable($('#tbl-stations'), [
+    { k: 'name', label: 'Station', wrap: true, render: (r) => { const sp = document.createElement('span'); sp.textContent = r.name; if (r.placeholder) sp.className = 'fd-strike'; return sp; } },
+    { k: 'address', label: 'Address', wrap: true },
+    { k: 'units', label: 'Units', num: true },
+  ], data.stations, { sortKey: 'units' });
+}
+const titleCase = (s) => String(s || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
+
+// ---------- settings page ----------
+async function viewSettings() {
+  await loadStates(true);
+  crumbs([stateCrumb(settings.state), { label: 'Settings' }]);
+  document.title = 'Settings — Fire departments';
+  const V = $('#view');
+  const opts = STATES.filter((s) => s.departments).sort((a, b) => a.name.localeCompare(b.name));
+  const statusText = (s) => s.status === 'ok' ? 'loaded' : s.status === 'loading' ? 'loading now' : s.status === 'queued' ? 'waiting to load' : s.status === 'failed' ? 'failed to load' : 'not loaded';
+  const loadedStates = STATES.filter((s) => s.status);
+  const files = STATES.nfirs_files || [];
+  V.innerHTML = `<header><h1 class="fd-title">Settings</h1><p class="fd-lede">These choices are saved in this browser only, so each person (and each device) can set their own.</p></header>
+    <section class="fd-card fd-form">
+      <h2 class="fd-card-h">State</h2>
+      <p class="fd-card-sub">The state this dashboard opens with, and the one the search box looks in. A state is downloaded only once someone picks it here; after that it is refreshed every night.</p>
+      <label for="set-state">State</label>
+      <div class="fd-row"><select id="set-state">${opts.map((s) => `<option value="${s.state}" ${s.state === settings.state ? 'selected' : ''}>${esc(s.name)} — ${statusText(s)}</option>`).join('')}</select></div>
+      <div id="state-msg" class="fd-msg"></div>
+    </section>
+    <section class="fd-card fd-form">
+      <h2 class="fd-card-h">Start page</h2>
+      <p class="fd-card-sub">What opens when you visit the dashboard. You can also press ☆ on any page.</p>
+      <div class="fd-radios" role="radiogroup" aria-label="Start page">
+        <label><input type="radio" name="home" value="state"> The state overview</label>
+        <label><input type="radio" name="home" value="county"> A county: <select id="set-county" aria-label="County"></select></label>
+        <label><input type="radio" name="home" value="dept"> A department: <input id="set-dept" list="dept-list" placeholder="Start typing a name" autocomplete="off" aria-label="Department"><datalist id="dept-list"></datalist></label>
+        ${settings.home && !/^#\/(state|county|dept)\//.test(settings.home) ? `<label><input type="radio" name="home" value="custom"> The page you picked: <code>${esc(decodeURIComponent(settings.home))}</code></label>` : ''}
+      </div>
+      <div class="fd-row"><button class="fd-btn" id="btn-save">Save start page</button> <span id="home-msg" class="fd-msg"></span></div>
+    </section>
+    <section class="fd-card">
+      <h2 class="fd-card-h">Loaded states</h2>
+      <p class="fd-card-sub">Refreshed from NERIS every night around 4:15 AM.</p>
+      <div id="tbl-states"></div>
+    </section>
+    <section class="fd-card">
+      <h2 class="fd-card-h">History before 2026 (NFIRS)</h2>
+      <p class="fd-card-sub">${files.length ? `${files.length} NFIRS file${files.length === 1 ? '' : 's'} found: ${esc(files.join(', '))}. Each is read for every loaded state, including states loaded later.` : 'No NFIRS files found yet.'}</p>
+      <details class="fd-details"><summary>How to add NFIRS history</summary>
+        <p>FEMA publishes one national file per year on its <a href="https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data" target="_blank" rel="noopener noreferrer">NFIRS annual data page</a>. Download the "All Incidents" zip for each year you want (up to 2019 they are named usfa_nfirs_YEAR.zip, 2020–2025 nfirs_all_incident_pdr_YEAR.zip; 130 MB–1 GB each; files from 1999 and earlier use an older format and are skipped), copy them into <code>/srv/firedash/nfirs</code> on the server, and they are read at the next nightly refresh (or right away with <code>firedash nfirs-import</code>).</p></details>
+    </section>`;
+
+  const sel = $('#set-state'), msg = $('#state-msg');
+  const showState = () => {
+    for (const o of sel.options) { const x = stateOf(o.value); if (x) o.textContent = `${x.name} — ${statusText(x)}`; }
+    const s = stateOf(sel.value);
+    if (s.status === 'ok') msg.innerHTML = `${esc(s.name)} is loaded: ${fmt(s.incidents)} incidents in NERIS${s.history ? `, NFIRS history ${esc(s.history)}` : ''}. <a href="#/state/${s.state}">Open it</a>`;
+    else if (s.status === 'queued' || s.status === 'loading') { msg.innerHTML = `${esc(s.name)} is loading now (about ${loadMinutes(s)} min). <span class="fd-progress fd-progress-inline"><i></i></span>`; watchSettings(); }
+    else msg.innerHTML = `${s.status === 'failed' ? `The last load failed (${esc(s.message || '')}). ` : ''}${esc(s.name)} isn't loaded yet: ${fmt(s.departments)} departments and ${fmt(s.incidents)} incidents, about ${loadMinutes(s)} min to download. <button class="fd-btn" id="btn-load">Load ${esc(s.name)}</button>`;
+    const b = $('#btn-load');
+    if (b) b.addEventListener('click', async () => { b.disabled = true; b.textContent = 'Starting…'; try { await requestLoad(s.state); } catch (e) { b.textContent = 'Could not start: ' + e.message; return; } showState(); drawStates(); });
+  };
+  sel.addEventListener('change', async () => {
+    settings.state = sel.value;
+    if (/^#\/state\//.test(settings.home)) settings.home = '';
+    saveSettings(); await setState(sel.value); showState(); fillHome();
+  });
+  const watchSettings = () => {
+    clearInterval(poll);
+    poll = setInterval(async () => {
+      try {
+        await loadStates(true);
+        if (!STATES.some((s) => s.status === 'queued' || s.status === 'loading')) { clearInterval(poll); SEARCH[sel.value] = null; COUNTIES = []; showState(); fillHome(); }
+        drawStates();
+      } catch (e) { /* keep waiting */ }
+    }, 5000);
+  };
+
+  const fillHome = async () => {
+    const st = settings.state, s = stateOf(st);
+    const cs = $('#set-county'), dl = $('#dept-list'), di = $('#set-dept');
+    let idx = { counties: [], departments: [] };
+    if (s && s.status === 'ok') { try { idx = await searchIndex(st); } catch (e) { /* empty */ } }
+    cs.innerHTML = idx.counties.map((c) => `<option value="${c[0]}">${esc(c[1])}</option>`).join('');
+    dl.innerHTML = idx.departments.map((d) => `<option value="${esc(d[1])}">${esc([d[2], d[3]].filter(Boolean).join(', '))}</option>`).join('');
+    const h = settings.home;
+    let which = 'state';
+    if (/^#\/county\//.test(h)) { which = 'county'; cs.value = h.split('/')[2]; }
+    else if (/^#\/dept\//.test(h)) { which = 'dept'; const dd = idx.departments.find((x) => x[0] === h.split('/')[2]); di.value = dd ? dd[1] : ''; }
+    else if (h) which = 'custom';
+    const r = V.querySelector(`input[name=home][value=${which}]`); if (r) r.checked = true;
+    cs.onfocus = () => { V.querySelector('input[name=home][value=county]').checked = true; };
+    di.onfocus = () => { V.querySelector('input[name=home][value=dept]').checked = true; };
+    $('#btn-save').onclick = () => {
+      const w = (V.querySelector('input[name=home]:checked') || {}).value;
+      const hm = $('#home-msg');
+      if (w === 'county' && cs.value) settings.home = '#/county/' + cs.value;
+      else if (w === 'dept') {
+        const dd = idx.departments.find((x) => x[1] === di.value) || idx.departments.find((x) => norm(x[1]) === norm(di.value));
+        if (!dd) { hm.textContent = 'Pick a department from the list.'; return; }
+        settings.home = '#/dept/' + dd[0];
+      } else if (w === 'custom') { /* keep */ }
+      else settings.home = '';
+      saveSettings();
+      hm.textContent = 'Saved.';
+    };
+  };
+  const drawStates = () => sortTable($('#tbl-states'), [
+    { k: 'name', label: 'State', render: (r) => r.status === 'ok' ? link('#/state/' + r.state, r.name) : r.name },
+    { k: 'status', label: 'Status', render: (r) => statusText(r) },
+    { k: 'departments', label: 'Departments', num: true },
+    { k: 'incidents', label: 'NERIS incidents', num: true },
+    { k: 'history', label: 'NFIRS history' },
+    { k: 'loaded', label: 'Last loaded', render: (r) => r.loaded ? new Date(r.loaded).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '—' },
+  ], STATES.filter((s) => s.status), { sortKey: 'name', sortDir: 1 });
+  showState(); fillHome();
+  if (loadedStates.length) drawStates(); else $('#tbl-states').innerHTML = '<p class="fd-muted">None yet.</p>';
+}
+
+// ---------- router ----------
+async function route() {
+  const my = ++seq;
+  clearInterval(poll);
+  let h = location.hash.replace(/^#\/?/, '');
+  const qy = (h.match(/\?year=(\d{4})$/) || [])[1];
+  h = h.replace(/\?.*$/, '');
+  const parts = h.split('/').filter(Boolean);
+  redraw = () => {};
+  const V = $('#view');
+  if (V.firstElementChild && !V.querySelector('.fd-loading')) V.style.opacity = '0.5';
+  try {
+    if (!parts.length) {   // the start page
+      const home = settings.home && settings.home !== '#/' ? settings.home : '#/state/' + (settings.state || 'NY');
+      location.replace(home); return;
+    }
+    if (parts[0] === 'county' && /^\d{3}$/.test(parts[1])) { location.replace('#/county/36' + parts[1]); return; }   // old New York links
+    if (parts[0] === 'state' && /^[A-Z]{2}$/.test(parts[1])) await viewState(parts[1]);
+    else if (parts[0] === 'county' && /^\d{5}$/.test(parts[1])) await viewCounty(parts[1]);
+    else if (parts[0] === 'muni' && /^\d{10}$/.test(parts[1] || '')) await viewTown(null, null, parts[1]);
+    else if (parts[0] === 'town' && /^[A-Z]{2}$/.test(parts[1]) && parts[2]) await viewTown(parts[1], decodeURIComponent(parts.slice(2).join('/')));
+    else if (parts[0] === 'dept' && /^FD\d{8}$/.test(parts[1])) await viewDept(parts[1], /^\d{4}-\d{2}$/.test(parts[2] || '') ? parts[2] : null, qy);
+    else if (parts[0] === 'settings') await viewSettings();
+    else { location.replace('#/'); return; }
+    if (my === seq && !parts[2]) window.scrollTo(0, 0);
+  } catch (e) {
+    if (my === seq && !e.stale) V.innerHTML = `<div class="fd-err">Could not load this page: ${esc(e.message)}. <a href="#/state/${esc(settings.state || 'NY')}">Back to the state overview</a></div>`;
+  } finally {
+    V.style.opacity = '';
+  }
+}
+window.addEventListener('hashchange', route);
+let rt; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => redraw(), 150); }).observe($('.fd'));
+CUR = settings.state || 'NY';
+setupSearch();
+route();
+</script>
+</body>
+</html>

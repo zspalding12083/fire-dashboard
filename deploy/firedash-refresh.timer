@@ -1,0 +1,12 @@
+[Unit]
+Description=Nightly refresh of the fire department dashboard
+
+[Timer]
+# NERIS Public republishes nightly; pull after that
+OnCalendar=*-*-* 04:15
+RandomizedDelaySec=20min
+# catch up after the server was off at 04:15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
