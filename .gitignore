@@ -9,3 +9,6 @@ __pycache__/
 # local working notes and editor/agent settings
 STATUS.md
 .claude/
+
+# local review extracts (not published)
+review/
