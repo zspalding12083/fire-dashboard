@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Fire Department Dashboard (firedash)
  * Description:       Shows a firedash dashboard that runs on your own server inside a password-protected page. Add the shortcode [firedash] to a page, then make the page password protected.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * License:           MIT
@@ -30,6 +30,7 @@ function firedash_opts() {
 			'pin'              => '',
 			'require_password' => 1,
 			'cache_minutes'    => 10,
+			'start'            => '',
 		)
 	);
 }
@@ -121,11 +122,27 @@ function firedash_can_view( $post_id ) {
 	return ! post_password_required( $post );   // the visitor has entered the page's password
 }
 
+/**
+ * A dashboard page to open on, as "dept/FD36111598": from a department ID or a dashboard link
+ * (…#/dept/FD36111598, #/muni/…, #/county/…, #/state/NY). Returns '' when it isn't one.
+ */
+function firedash_start( $s ) {
+	$s = trim( (string) $s );
+	if ( preg_match( '/^FD\d{8}$/', $s ) ) {
+		return 'dept/' . $s;
+	}
+	if ( preg_match( '#(?:^|\#/?)(dept/FD\d{8}|muni/\d{10}|county/\d{5}|state/[A-Z]{2})(?:[/?].*)?$#', $s, $m ) ) {
+		return $m[1];
+	}
+	return '';
+}
+
 /* ------------------------------------------------------------------ the shortcode */
 
 add_shortcode( 'firedash', 'firedash_shortcode' );
 
-function firedash_shortcode() {
+function firedash_shortcode( $atts = array() ) {
+	$atts = shortcode_atts( array( 'start' => '' ), $atts, 'firedash' );
 	$post = get_post();
 	if ( ! $post ) {
 		return '';
@@ -138,7 +155,15 @@ function firedash_shortcode() {
 		}
 		return '';
 	}
+	// [firedash start="FD36111598"] on this page, else the start page from the settings
+	$start = firedash_start( $atts['start'] );
+	if ( '' === $start ) {
+		$start = firedash_start( $o['start'] );
+	}
 	$src = rest_url( 'firedash/v1/frame/' . $post->ID );
+	if ( '' !== $start ) {
+		$src = add_query_arg( 'start', $start, $src ) . '#/' . $start;
+	}
 	$out = '<iframe class="firedash-frame" src="' . esc_url( $src ) . '" title="' . esc_attr__( 'Fire department dashboard', 'firedash-embed' ) . '"'
 		. ' style="display:block;width:100%;min-height:700px;border:0" loading="lazy"></iframe>';
 	static $script = false;
@@ -204,7 +229,9 @@ function firedash_rest_frame( WP_REST_Request $req ) {
 			. ( current_user_can( 'manage_options' ) ? ' (' . esc_html( $why ) . ')' : '' ) . '</p>' );
 	}
 	$boot = '<meta name="robots" content="noindex,nofollow"><script>window.FIREDASH_API=' . wp_json_encode( rest_url( 'firedash/v1/api/' . $post_id . '/' ) )
-		. ';window.FIREDASH_EMBED=true;</script>';
+		. ';window.FIREDASH_EMBED=true;'
+		. ( '' !== firedash_start( $req->get_param( 'start' ) ) ? 'window.FIREDASH_HOME=' . wp_json_encode( '#/' . firedash_start( $req->get_param( 'start' ) ) ) . ';' : '' )
+		. '</script>';
 	$html = preg_replace( '/<script>/', $boot . '<script>', $r['body'], 1 );
 	firedash_send( 200, 'text/html; charset=utf-8', $html );
 }
@@ -298,6 +325,12 @@ function firedash_sanitize( $in ) {
 	$out['require_password'] = empty( $in['require_password'] ) ? 0 : 1;
 	$out['cache_minutes']    = max( 0, min( 120, (int) ( $in['cache_minutes'] ?? 10 ) ) );
 
+	$start = trim( (string) ( $in['start'] ?? '' ) );
+	$out['start'] = firedash_start( $start );
+	if ( '' !== $start && '' === $out['start'] ) {
+		add_settings_error( FIREDASH_OPT, 'start', __( 'The start page should be a department ID such as FD36111598, or a link copied from the dashboard.', 'firedash-embed' ) );
+	}
+
 	update_option( 'firedash_cache_gen', (int) get_option( 'firedash_cache_gen', 0 ) + 1, false );   // forget cached data
 	return $out;
 }
@@ -368,6 +401,11 @@ function firedash_settings_page() {
 					<td><label><input name="<?php echo esc_attr( FIREDASH_OPT ); ?>[require_password]" type="checkbox" value="1" <?php checked( $o['require_password'] ); ?>>
 						<?php esc_html_e( 'Only show the dashboard on password-protected pages', 'firedash-embed' ); ?></label>
 						<p class="description"><?php esc_html_e( 'Set the password on the page itself: in the editor, Status & visibility → Visibility → Password protected. Everyone you give it to can see the dashboard.', 'firedash-embed' ); ?></p></td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="fd-start"><?php esc_html_e( 'Start page', 'firedash-embed' ); ?></label></th>
+					<td><input id="fd-start" name="<?php echo esc_attr( FIREDASH_OPT ); ?>[start]" type="text" class="regular-text code" value="<?php echo esc_attr( $o['start'] ? '#/' . $o['start'] : '' ); ?>" placeholder="FD36111598">
+						<p class="description"><?php esc_html_e( 'The page the dashboard opens on and returns to with Home: a department\'s NERIS ID (shown on its page, such as FD36111598), or a link to a department, town or county copied from the dashboard. Blank opens the state overview. One page can open somewhere else with [firedash start="FD…"].', 'firedash-embed' ); ?></p></td>
 				</tr>
 				<tr>
 					<th scope="row"><label for="fd-cache"><?php esc_html_e( 'Keep data for', 'firedash-embed' ); ?></label></th>

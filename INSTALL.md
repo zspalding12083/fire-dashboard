@@ -75,8 +75,8 @@ up **Services → Dynamic DNS** and use that host name in the plugin instead.
 
 ## 5. Install the WordPress plugin
 
-1. Download `firedash-embed-1.0.0.zip` from the
-   [plugin release](https://github.com/zspalding12083/fire-dashboard/releases/tag/plugin-v1.0.0)
+1. Download `firedash-embed-1.1.0.zip` from the
+   [plugin release](https://github.com/zspalding12083/fire-dashboard/releases/tag/plugin-v1.1.0)
    (or zip the `wordpress/firedash-embed` folder yourself; the zip should contain the
    `firedash-embed` folder).
 2. In WordPress: **Plugins → Add New → Upload Plugin**, choose the zip, then **Activate**.
@@ -85,11 +85,15 @@ up **Services → Dynamic DNS** and use that host name in the plugin instead.
    - Port: 9481
    - Key: from `sudo cat /etc/firedash/api_key`
    - Certificate pin: the `sha256//…` line the installer printed
+   - Start page (optional): your department's NERIS ID, shown on its dashboard page (for example
+     `FD36111598`), or a link to a department, town or county copied from the dashboard. The
+     dashboard opens there and **Home** returns there; blank opens the state overview.
 4. **Save**, then **Test the connection**.
 
 ## 6. Make the password-protected page
 
-1. **Pages → Add New**, add a **Shortcode** block containing `[firedash]`.
+1. **Pages → Add New**, add a **Shortcode** block containing `[firedash]`. To open one page
+   somewhere other than the start page in the settings, use `[firedash start="FD36111598"]`.
 2. In **Status & visibility → Visibility**, choose **Password protected** and set the password.
 3. Publish. A full-width page template gives the dashboard the most room.
 
