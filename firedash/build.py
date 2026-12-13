@@ -363,11 +363,6 @@ def muni(db, geoid):
     town_shares = {r["neris_id"]: r["town_share"] for r in v.q(
         "SELECT neris_id, town_share FROM dept_muni WHERE muni=? AND town_share IS NOT NULL", geoid)}
     out = _place(db, v, st, meta, ids, via_station, town_shares) or {"meta": meta, "departments": [], "history": None}
-    # the post office names its departments give in their mailing address, and who uses each
-    mail = {}
-    for r in v.q("SELECT trim(city) city, name FROM departments WHERE muni=? AND city IS NOT NULL ORDER BY 1, 2", geoid):
-        mail.setdefault(r["city"], []).append(short_name(r["name"]))
-    out["places"] = [[c, names] for c, names in mail.items()]
     out["hamlets"] = list(hamlets.values())
     return out
 

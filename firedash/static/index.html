@@ -932,10 +932,7 @@ async function viewTown(st, town, geoid, qy) {
   const incBased = based.reduce((a, d) => a + d.incidents, 0);
   const where = geoid
     ? `<p class="fd-card-sub">A department is <b>based here</b> when its headquarters on the NERIS map is inside the Census Bureau's boundary for ${esc(town)}. One based elsewhere is listed when at least 4% of the land in its own NERIS jurisdiction is in ${esc(town)} (rivers and lakes don't count), or, for a department that hasn't drawn a jurisdiction, when it has a station here. The “of town” figures are how much of this town’s land each department’s jurisdiction covers. Only the departments based here count toward the history below.</p>
-       ${data.places && data.places.length ? `<p class="fd-card-sub" style="margin-top:10px">Mailing addresses of the departments based here: ${data.places.map(([p, who]) => {
-         const same = who.length === 1 && who[0].toLowerCase() === titleCase(p).toLowerCase();
-         return `<a href="#/town/${st}/${encodeURIComponent(titleCase(p))}">${esc(titleCase(p))}</a>${same ? '' : ` (${esc(who.join(', '))})`}`;
-       }).join(', ')}. A mailing address gives the post office, which can be in another town.</p>` : ''}`
+`
     : `<p class="fd-card-sub">This page goes by the town departments and stations give in their NERIS address. A hamlet or village address belongs to a larger town or city${data.part_of && data.part_of.length ? '' : ', but none could be placed for this one'}.</p>
        ${data.part_of && data.part_of.length ? `<p>Part of ${data.part_of.map((m) => `<a href="#/muni/${m.geoid}">${esc(m.label)}</a>`).join(', ')}</p>` : ''}`;
   // hamlets and villages, with the department(s) covering each; a share bar when it's split
