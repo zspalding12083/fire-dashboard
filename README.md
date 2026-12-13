@@ -35,7 +35,7 @@ All the sources are public and free, and none of them needs an API key.
 | [NFIRS Public Data Release](https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data) (FEMA / USFA) | History, 1980–2025 | Yearly; NFIRS ended in January 2026 |
 | [NYS DHSES fire department directory](https://data.ny.gov/Public-Safety/Fire-Department-Directory-for-New-York-State/qfsu-zcpv) | New York FDIDs, used to match NERIS departments to NFIRS | Yearly |
 | [USGS Geographic Names (GNIS)](https://www.usgs.gov/tools/geographic-names-information-system-gnis) | Named hamlets and villages | Nightly |
-| [FCC Universal Licensing System](https://www.fcc.gov/uls/transactions/daily-weekly) weekly land mobile file (`l_LMpriv.zip`, about 425 MB) | Radio licenses and frequencies held by fire organizations, matched to departments by name and transmitter location | Weekly (checked nightly, downloaded only when newer) |
+| [FCC Universal Licensing System](https://www.fcc.gov/uls/transactions/daily-weekly) weekly land mobile file (`l_LMpriv.zip`, about 425 MB) | Radio licenses and frequencies held by fire organizations, matched to departments by name and transmitter location | Weekly. The FCC's server refuses automated downloads, so download the file by hand and copy it into the FCC folder; the nightly refresh reads it when it's newer |
 | [GeoNames](https://www.geonames.org/) postal codes ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) | Post office names for ZIP codes, so a hamlet with its own post office is measured by its Census ZIP code area | Nightly |
 | [Census TIGERweb](https://tigerweb.geo.census.gov/) | County names, town/city boundaries, ZIP code areas, and rivers and lakes (to measure jurisdictions on land only) | Yearly |
 
@@ -86,7 +86,7 @@ The zips are read without unpacking them, and only the loaded states are kept. A
 
 ### Running it on a server
 
-`deploy/` has systemd units and an installer for a Linux server. It sets up a dedicated `firedash` user, puts the code in `/opt/firedash` and the database in `/var/lib/firedash`, expects NFIRS zips in `/srv/firedash/nfirs`, serves on port 9480, and schedules a nightly refresh:
+`deploy/` has systemd units and an installer for a Linux server. It sets up a dedicated `firedash` user, puts the code in `/opt/firedash` and the database in `/var/lib/firedash`, expects NFIRS zips in `/srv/firedash/nfirs` and the FCC's `l_LMpriv.zip` in `/srv/firedash/fcc`, serves on port 9480, and schedules a nightly refresh:
 
 ```bash
 sudo ./deploy/install.sh            # install or update

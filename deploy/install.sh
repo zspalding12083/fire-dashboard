@@ -20,6 +20,7 @@ chmod -R u=rwX,go=rX /opt/firedash
 owner="${SUDO_USER:-root}"
 install -d -m 0755 /srv/firedash
 install -d -m 0755 -o "$owner" /srv/firedash/nfirs
+install -d -m 0755 -o "$owner" /srv/firedash/fcc
 
 install -m 0644 deploy/firedash.service deploy/firedash-refresh.service deploy/firedash-refresh.timer /etc/systemd/system/
 systemctl daemon-reload
@@ -38,4 +39,5 @@ systemctl --no-pager --lines=0 status firedash.service
 systemctl list-timers --no-pager firedash-refresh.timer
 echo "dashboard: http://$(hostname -I | awk '{print $1}'):9480/"
 echo "NFIRS zips: copy them into /srv/firedash/nfirs (read at the nightly refresh)"
+echo "FCC licenses: copy l_LMpriv.zip into /srv/firedash/fcc (weekly file; read at the nightly refresh)"
 command -v unzip >/dev/null || echo "WARNING: install unzip (apt install unzip): the 2020+ NFIRS files need it"

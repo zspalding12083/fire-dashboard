@@ -1,7 +1,8 @@
 """FCC radio licenses held by fire departments.
 
 Source: the FCC Universal Licensing System's weekly public file of private land mobile licenses
-(l_LMpriv.zip, about 425 MB), which includes the Public Safety Pool. Only active licenses whose
+(l_LMpriv.zip, about 425 MB), which includes the Public Safety Pool. The FCC's server refuses
+automated downloads, so the file is downloaded by hand and copied into the FCC folder. Only active licenses whose
 licensee is a fire organization in a loaded state are kept, with their transmitter locations and
 frequencies. Contact names, phone numbers and emails in the file are never read.
 
@@ -18,10 +19,7 @@ import io
 import math
 import os
 import re
-import time
-import urllib.request
 import zipfile
-from email.utils import parsedate_to_datetime
 
 URL = "https://data.fcc.gov/download/pub/uls/complete/l_LMpriv.zip"
 NAME_KM = 25
@@ -87,39 +85,6 @@ def mode(emission):
     if "F2D" in e or "F1D" in e:
         return "Data"
     return e or None
-
-
-# --------------------------------------------------------------------------- download
-
-def download(path, log=print):
-    """Fetch the weekly file to `path` if the FCC's copy is newer. Returns its Last-Modified time
-    (unix seconds), or None if it couldn't be had."""
-    req = urllib.request.Request(URL, headers={"User-Agent": "firedash/0.1 (+home dashboard)"})
-    if os.path.exists(path):
-        req.add_header("If-Modified-Since", time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(os.path.getmtime(path))))
-    tmp = path + ".part"
-    try:
-        with urllib.request.urlopen(req, timeout=600) as r, open(tmp, "wb") as f:
-            lm = r.headers.get("Last-Modified")
-            while True:
-                b = r.read(1 << 20)
-                if not b:
-                    break
-                f.write(b)
-    except urllib.error.HTTPError as e:
-        if e.code == 304:
-            return os.path.getmtime(path)
-        log(f"  FCC download failed: {e}")
-        return None
-    except Exception as e:   # noqa: BLE001
-        log(f"  FCC download failed: {e}")
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        return None
-    when = parsedate_to_datetime(lm).timestamp() if lm else time.time()
-    os.replace(tmp, path)
-    os.utime(path, (when, when))
-    return when
 
 
 # --------------------------------------------------------------------------- read
@@ -245,25 +210,23 @@ def match(lic, depts, stations):
 
 # --------------------------------------------------------------------------- refresh step
 
-def refresh(db, states, cache_dir, log=print, zip_path=None):
-    """Download the weekly file when it's newer (unless zip_path is given), and rebuild the license
-    tables for `states`. Keeps the previous tables when the file can't be had."""
+def refresh(db, states, folder, log=print, zip_path=None):
+    """Rebuild the license tables for `states` from l_LMpriv.zip in `folder` (or zip_path) when that
+    file is newer than the last one read, or a state is new. The FCC's server refuses automated
+    downloads, so the file is downloaded by hand from URL and copied in, like the NFIRS files.
+    Keeps the previous tables when there is no file or it can't be read."""
     if not states:
         return True
-    if zip_path is None:
-        os.makedirs(cache_dir, exist_ok=True)
-        zip_path = os.path.join(cache_dir, "l_LMpriv.zip")
-        log("FCC: checking the weekly license file ...")
-        when = download(zip_path, log)
-        if when is None:
-            return not os.path.exists(zip_path) or _load(db, states, zip_path, log)
-        done = db.execute("SELECT value FROM fcc_meta WHERE key='file_time'").fetchone()
-        have = {r[0] for r in db.execute("SELECT DISTINCT state FROM fcc_license")}
-        if done and float(done[0]) >= when and set(states) <= have:
-            log("  unchanged since the last load")
-            return True
-    else:
-        when = os.path.getmtime(zip_path)
+    zip_path = zip_path or os.path.join(folder, "l_LMpriv.zip")
+    if not os.path.exists(zip_path):
+        log(f"FCC: no license file; download {URL} and copy it to {zip_path}")
+        return True
+    when = os.path.getmtime(zip_path)
+    done = db.execute("SELECT value FROM fcc_meta WHERE key='file_time'").fetchone()
+    have = {r[0] for r in db.execute("SELECT DISTINCT state FROM fcc_license")}
+    if done and float(done[0]) >= when and set(states) <= have:
+        log("FCC: license file unchanged since the last load")
+        return True
     ok = _load(db, states, zip_path, log)
     if ok:
         db.execute("INSERT OR REPLACE INTO fcc_meta VALUES ('file_time', ?)", (str(when),))

@@ -702,17 +702,23 @@ def refresh(db, nfirs_dir=None, states=None, log=print):
         ok = refresh_state(db, st, log) and ok
     if nfirs_dir:
         ok = nfirs.import_dir(db, nfirs_dir, states or loaded(db, ("ok",)), log) and ok
-    refresh_fcc(db, states or loaded(db, ("ok",)), log)
+    refresh_fcc(db, states or loaded(db, ("ok",)), log, fcc_dir=fcc_dir_of(nfirs_dir))
     db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     return ok
 
 
-def refresh_fcc(db, states, log=print, zip_path=None):
-    """FCC radio licenses (weekly file, kept beside the database). An extra: failures are logged only."""
+def fcc_dir_of(nfirs_dir):
+    """The FCC license file goes in a folder beside the NFIRS one (/srv/firedash/fcc)."""
+    return os.path.join(os.path.dirname(os.path.abspath(nfirs_dir)), "fcc") if nfirs_dir else None
+
+
+def refresh_fcc(db, states, log=print, zip_path=None, fcc_dir=None):
+    """FCC radio licenses from the weekly file someone copied into fcc_dir. An extra: failures are logged only."""
     from . import fcc
-    folder = os.path.join(os.path.dirname(db.execute("PRAGMA database_list").fetchone()[2]) or ".", "fcc")
+    if not zip_path and not fcc_dir:
+        return True
     try:
-        return fcc.refresh(db, list(states), folder, log, zip_path)
+        return fcc.refresh(db, list(states), fcc_dir, log, zip_path)
     except Exception:
         log(traceback.format_exc())
         return False
@@ -730,6 +736,6 @@ def load_queued(db, nfirs_dir=None, log=print):
         refresh_state(db, st, log)
         if nfirs_dir and os.path.isdir(nfirs_dir):
             nfirs.import_dir(db, nfirs_dir, [st], log)
-        refresh_fcc(db, loaded(db, ("ok",)), log)
+        refresh_fcc(db, loaded(db, ("ok",)), log, fcc_dir=fcc_dir_of(nfirs_dir))
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         done.append(st)
