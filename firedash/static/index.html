@@ -115,6 +115,7 @@ tr[tabindex]{cursor:pointer}
 .fd-homelink{font-size:14px;white-space:nowrap;padding:3px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none}
 .fd-homelink:hover{background:var(--panel)}
 .fd-up{text-decoration:none;white-space:nowrap}
+html.fd-embed #btn-load,html.fd-embed .fd-admin{display:none}
 .fd-hamtab th{cursor:default}.fd-hamtab tbody th{font-weight:600;color:var(--fg);text-align:left;white-space:nowrap;vertical-align:top}
 .fd-hamtab td{vertical-align:top}
 .fd-covers{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:2px 18px}.fd-covers li{white-space:nowrap}
@@ -163,6 +164,11 @@ code{font-size:12px;color:var(--fg);background:color-mix(in srgb,var(--line) 60%
 </div>
 
 <script>
+// Where the JSON comes from: this server's api/ folder, or, inside the WordPress plugin, the address it sets.
+const API = window.FIREDASH_API || 'api/';
+const apiUrl = (p) => API.includes('?') ? API + p.replace('?', '&') : API + p;
+const EMBED = !!window.FIREDASH_EMBED;   // shown inside a WordPress page: read-only, sized by the page around it
+if (EMBED) document.documentElement.classList.add('fd-embed');
 "use strict";
 // ---------- helpers ----------
 const NF = new Intl.NumberFormat('en-US');
@@ -409,7 +415,7 @@ let STATES = null;   // [{state, fips, name, departments, incidents, status, loa
 let STATE_BY_FIPS = {};
 async function loadStates(force) {
   if (STATES && !force) return STATES;
-  const r = await fetch('api/states.json', { cache: 'no-store' });
+  const r = await fetch(apiUrl('states.json'), { cache: 'no-store' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const j = await r.json();
   STATES = j.states; STATES.nfirs_files = j.nfirs_files;
@@ -418,7 +424,7 @@ async function loadStates(force) {
 }
 const stateOf = (abbr) => (STATES || []).find((s) => s.state === abbr);
 async function requestLoad(abbr) {
-  const r = await fetch(`api/states/${abbr}/load`, { method: 'POST', headers: { 'X-Firedash': '1' } });
+  const r = await fetch(apiUrl(`states/${abbr}/load`), { method: 'POST', headers: { 'X-Firedash': '1' } });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const j = await r.json(); STATES = j.states; STATES.nfirs_files = j.nfirs_files;
   STATE_BY_FIPS = Object.fromEntries(STATES.map((s) => [s.fips, s]));
@@ -503,7 +509,7 @@ function historyYears({ H, scope, nerisYear, nerisTotal, initial, onChange = nul
   const load = async () => {
     const want = hy;
     try {
-      const d = await getJSON(`api/history/${scope.path}.json?year=${want}${scope.name ? '&name=' + encodeURIComponent(scope.name) : ''}`);
+      const d = await getJSON(apiUrl(`history/${scope.path}.json?year=${want}${scope.name ? '&name=' + encodeURIComponent(scope.name) : ''}`));
       if (hy === want) { data = d; drawYear(); }
     } catch (e) { if (hy === want) { const c = $('#hy-card'); if (c) c.querySelector('.fd-card-sub').textContent = `No NFIRS incidents found for ${want}.`; } }
   };
@@ -611,7 +617,7 @@ const stateCrumb = (st, name) => ({ label: name || (stateOf(st) || {}).name || s
 const SEARCH = {};   // state -> index
 async function searchIndex(st) {
   if (!SEARCH[st]) {
-    const r = await fetch(`api/search/${st}.json`);
+    const r = await fetch(apiUrl(`search/${st}.json`));
     SEARCH[st] = r.ok ? await r.json() : { departments: [], towns: [], counties: [] };
   }
   return SEARCH[st];
@@ -739,7 +745,7 @@ async function viewState(st, qy) {
   if (!s) throw new Error('unknown state');
   await setState(st);
   if (s.status !== 'ok' && !(s.status === 'failed' && s.loaded)) { notLoaded(st); return; }
-  const data = await getJSON(`api/state/${st}.json`);
+  const data = await getJSON(apiUrl(`state/${st}.json`));
   const { meta } = data;
   const SN = meta.state_name;
   crumbs([{ label: SN }]);
@@ -859,7 +865,7 @@ async function viewCounty(fips, qy) {
   if (!s) throw new Error('not found');
   await setState(s.state);
   if (s.status !== 'ok' && !(s.status === 'failed' && s.loaded)) { notLoaded(s.state); return; }
-  const data = await getJSON(`api/county/${fips}.json`);
+  const data = await getJSON(apiUrl(`county/${fips}.json`));
   const { meta, departments: depts } = data;
   const name = meta.county, SN = meta.state_name;
   crumbs([stateCrumb(s.state, SN), { label: name }]);
@@ -922,7 +928,7 @@ async function viewTown(st, town, geoid, qy) {
   st = s.state;
   await setState(st);
   if (s.status !== 'ok' && !(s.status === 'failed' && s.loaded)) { notLoaded(st); return; }
-  const data = await getJSON(geoid ? `api/muni/${geoid}.json` : `api/town/${st}.json?name=${encodeURIComponent(town)}`);
+  const data = await getJSON(apiUrl(geoid ? `muni/${geoid}.json` : `town/${st}.json?name=${encodeURIComponent(town)}`));
   const { meta, departments: depts } = data, H = data.history;
   if (geoid) town = meta.town;
   crumbs([stateCrumb(st, meta.state_name), ...(geoid && meta.county_fips ? [{ label: meta.county_name, href: '#/county/' + meta.county_fips }] : []), { label: town }]);
@@ -991,7 +997,7 @@ async function viewDept(id, month, hyear) {
   await loadStates();
   const s = STATE_BY_FIPS[id.slice(2, 4)];
   if (s) await setState(s.state);
-  const data = await getJSON(`api/dept/${id}.json` + (month ? `?month=${month}` : ''));
+  const data = await getJSON(apiUrl(`dept/${id}.json` + (month ? `?month=${month}` : '')));
   const { meta, department: d } = data;
   // its town: the Census municipality its headquarters is in, else the town in its address
   const townLink = data.coverage && data.coverage.hq ? { label: data.coverage.hq.label, href: '#/muni/' + data.coverage.hq.geoid }
@@ -1241,7 +1247,7 @@ async function viewSettings() {
       <p class="fd-card-sub">Refreshed from NERIS every night around 4:15 AM.</p>
       <div id="tbl-states"></div>
     </section>
-    <section class="fd-card">
+    <section class="fd-card fd-admin">
       <h2 class="fd-card-h">History before 2026 (NFIRS)</h2>
       <p class="fd-card-sub">${files.length ? `${files.length} NFIRS file${files.length === 1 ? '' : 's'} found: ${esc(files.join(', '))}. Each is read for every loaded state, including states loaded later.` : 'No NFIRS files found yet.'}</p>
       <details class="fd-details"><summary>How to add NFIRS history</summary>
@@ -1347,6 +1353,13 @@ async function route() {
   }
 }
 window.addEventListener('hashchange', route);
+// Inside the WordPress page's frame: tell the page how tall this is, so it never needs its own scroll bar.
+if (EMBED && window.parent !== window) {
+  let last = 0;
+  const tell = () => { const h = document.documentElement.scrollHeight; if (h !== last) { last = h; window.parent.postMessage({ firedash: 'height', h }, '*'); } };
+  new ResizeObserver(tell).observe(document.body);
+  window.addEventListener('hashchange', () => window.parent.postMessage({ firedash: 'top' }, '*'));
+}
 let rt; new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => redraw(), 150); }).observe($('.fd'));
 CUR = settings.state || 'NY';
 setupSearch();

@@ -24,6 +24,9 @@ def main(argv=None):
     s.add_argument("--host", default="0.0.0.0")
     s.add_argument("--port", type=int, default=9480)
     s.add_argument("--title", default="Fire departments")
+    s.add_argument("--tls-port", type=int, help="also serve HTTPS here, for the WordPress plugin (needs --tls-dir and --key-file)")
+    s.add_argument("--tls-dir", help="folder with cert.pem and key.pem")
+    s.add_argument("--key-file", help="file holding the key the plugin must send")
     ls = sub.add_parser("load-state", help="load a state now (e.g. NY) and keep it refreshed nightly")
     ls.add_argument("state")
     ds = sub.add_parser("drop-state", help="remove a state's data and stop refreshing it")
@@ -47,7 +50,9 @@ def main(argv=None):
         snapshot(a.db, a.out)
         return
     if a.cmd == "serve":
-        server.serve(a.db, a.host, a.port, a.title, a.nfirs_dir)
+        if a.tls_port and not (a.tls_dir and a.key_file):
+            p.error("--tls-port needs --tls-dir and --key-file")
+        server.serve(a.db, a.host, a.port, a.title, a.nfirs_dir, a.tls_port, a.tls_dir, a.key_file)
         return
     with store.write_lock(a.db) if a.cmd != "status" else contextlib.nullcontext():
         db = store.connect(a.db)

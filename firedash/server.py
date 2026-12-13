@@ -1,9 +1,12 @@
 """Small web server: the page, its JSON, a health check, and loading a state when someone picks one."""
 import gzip
+import hmac
 import json
 import os
 import re
 import sqlite3
+import ssl
+import sys
 import threading
 import traceback
 from collections import OrderedDict
@@ -87,9 +90,21 @@ class App:
         return html.replace("{{TITLE}}", self.title).encode()
 
 
-def make_handler(app):
+def make_handler(app, key=None):
+    """key: for the HTTPS port the WordPress plugin uses. Every request there must carry it in
+    X-Firedash-Key, and that port is read-only (no loading states)."""
     class H(BaseHTTPRequestHandler):
         server_version = "firedash"
+        timeout = 30 if key else None   # a client that stalls gives up its thread
+
+        def _keyed(self):
+            if key is None:
+                return True
+            if hmac.compare_digest((self.headers.get("X-Firedash-Key") or "").encode(), key.encode()):
+                return True
+            self.log_error("refused %s %s from %s: wrong or missing key", self.command, self.path[:80], self.client_address[0])
+            self._send(401, b'{"error":"key required"}', "application/json")
+            return False
 
         def _send(self, code, body, ctype):
             self.send_response(code)
@@ -106,10 +121,15 @@ def make_handler(app):
                 self.wfile.write(body)
 
         def do_GET(self):
+            if not self._keyed():
+                return
             path, _, query = self.path.partition("?")
             qs = parse_qs(query)
             try:
                 body = None
+                if key and path == "/healthz":   # for the plugin's connection test: says who called
+                    self._send(200, json.dumps({"ok": True, "from": self.client_address[0]}).encode(), "application/json")
+                    return
                 if path in ("/", "/index.html"):
                     self._send(200, app.page(), "text/html; charset=utf-8")
                     return
@@ -150,6 +170,11 @@ def make_handler(app):
         do_HEAD = do_GET
 
         def do_POST(self):
+            if not self._keyed():
+                return
+            if key is not None:
+                self._send(403, b'{"error":"read-only"}', "application/json")
+                return
             path = self.path.partition("?")[0]
             # only from this page: a cross-site form post can't set this header without a preflight
             if self.headers.get("X-Firedash") != "1":
@@ -175,8 +200,32 @@ def make_handler(app):
     return H
 
 
-def serve(db_path, host, port, title, nfirs_dir=None):
+class QuietTLSServer(ThreadingHTTPServer):
+    """Internet scanners and dropped connections fail the TLS handshake all day; one line, no traceback."""
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        e = sys.exc_info()[1]
+        if isinstance(e, (ssl.SSLError, ConnectionError, TimeoutError, OSError)):
+            print(f"https: {client_address[0]}: {type(e).__name__}", flush=True)
+        else:
+            super().handle_error(request, client_address)
+
+
+def serve(db_path, host, port, title, nfirs_dir=None, tls_port=None, tls_dir=None, key_file=None):
     app = App(db_path, title, nfirs_dir)
+    if tls_port:
+        key = open(key_file).read().strip()
+        if len(key) < 24:
+            raise SystemExit(f"{key_file}: the key is too short")
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(os.path.join(tls_dir, "cert.pem"), os.path.join(tls_dir, "key.pem"))
+        tls = QuietTLSServer(("0.0.0.0", tls_port), make_handler(app, key))
+        # the handshake happens in the request's own thread, so a slow client can't hold up the others
+        tls.socket = ctx.wrap_socket(tls.socket, server_side=True, do_handshake_on_connect=False)
+        threading.Thread(target=tls.serve_forever, name="https", daemon=True).start()
+        print(f"firedash serving HTTPS for the WordPress plugin on port {tls_port} (key required)", flush=True)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     print(f"firedash serving on http://{host}:{port}/", flush=True)
     httpd.serve_forever()

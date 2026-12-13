@@ -738,7 +738,19 @@ def refresh(db, nfirs_dir=None, states=None, log=print):
         ok = nfirs.import_dir(db, nfirs_dir, states or loaded(db, ("ok",)), log) and ok
     refresh_fcc(db, states or loaded(db, ("ok",)), log, fcc_dir=fcc_dir_of(nfirs_dir))
     db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    compact(db, log)
     return ok
+
+
+def compact(db, log=print, min_free=0.2):
+    """Give back the space each night's swap of incident tables leaves unused, once it's a fifth
+    of the file. Readers keep working meanwhile (WAL); it needs that much free disk for a while."""
+    pages, free = db.execute("PRAGMA page_count").fetchone()[0], db.execute("PRAGMA freelist_count").fetchone()[0]
+    if pages and free / pages >= min_free:
+        size = db.execute("PRAGMA page_size").fetchone()[0]
+        log(f"compacting the database: {free * size / 1e6:.0f} of {pages * size / 1e6:.0f} MB unused")
+        db.execute("VACUUM")
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def fcc_dir_of(nfirs_dir):

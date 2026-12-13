@@ -104,6 +104,10 @@ Outside the installer, `python3 -m firedash --db firedash.db snapshot firedash.d
 - `firedash/geo.py` places departments and stations in Census towns (point in polygon).
 - `firedash/build.py` builds the JSON for each page. `firedash/server.py` serves it with caching until the next refresh, and `firedash/static/index.html` is the whole front end, with no build step.
 
+## Putting it on a department website
+
+[INSTALL.md](INSTALL.md) walks through it: the server, how the data stays fresh (NERIS nightly, FCC licenses every six months, NFIRS by hand), the pfSense port forward, and the WordPress plugin in [wordpress/firedash-embed](wordpress/firedash-embed), which shows the dashboard on a password-protected page over a pinned, key-protected HTTPS connection.
+
 ## Accessibility
 
 The pages aim to meet WCAG 2.1 AA, in light and dark mode:

@@ -19,6 +19,8 @@ import io
 import math
 import os
 import re
+import subprocess
+import time
 import zipfile
 
 URL = "https://data.fcc.gov/download/pub/uls/complete/l_LMpriv.zip"
@@ -210,28 +212,65 @@ def match(lic, depts, stations):
 
 # --------------------------------------------------------------------------- refresh step
 
+MAX_AGE_DAYS = 182   # download a fresh license file twice a year
+
+
 def refresh(db, states, folder, log=print, zip_path=None):
-    """Rebuild the license tables for `states` from l_LMpriv.zip in `folder` (or zip_path) when that
-    file is newer than the last one read, or a state is new. The FCC's server refuses automated
-    downloads, so the file is downloaded by hand from URL and copied in, like the NFIRS files.
-    Keeps the previous tables when there is no file or it can't be read."""
+    """Rebuild the license tables for `states`:
+    - from l_LMpriv.zip in `folder` (or zip_path) when someone copied in a file newer than the last one read;
+    - otherwise by downloading the FCC's file when the loaded licenses are over MAX_AGE_DAYS old or a
+      state is new. The download uses curl, as itself (the FCC's server refuses Python's downloader;
+      if it ever refuses curl too, this says so and the file can still be copied in by hand).
+    Keeps the previous tables whenever there's no file or it can't be read."""
     if not states:
         return True
-    zip_path = zip_path or os.path.join(folder, "l_LMpriv.zip")
-    if not os.path.exists(zip_path):
-        log(f"FCC: no license file; download {URL} and copy it to {zip_path}")
-        return True
-    when = os.path.getmtime(zip_path)
     done = db.execute("SELECT value FROM fcc_meta WHERE key='file_time'").fetchone()
     have = {r[0] for r in db.execute("SELECT DISTINCT state FROM fcc_license")}
-    if done and float(done[0]) >= when and set(states) <= have:
-        log("FCC: license file unchanged since the last load")
+    zip_path = zip_path or (os.path.join(folder, "l_LMpriv.zip") if folder else None)
+    if zip_path and os.path.exists(zip_path):
+        when = os.path.getmtime(zip_path)
+        if not (done and float(done[0]) >= when and set(states) <= have):
+            return _load_from(db, states, zip_path, log, when)
+    age = (time.time() - float(done[0])) / 86400 if done else None
+    if age is not None and age < MAX_AGE_DAYS and set(states) <= have:
+        log(f"FCC: licenses are from a file {age:.0f} days old; the next download is at {MAX_AGE_DAYS} days")
         return True
-    ok = _load(db, states, zip_path, log)
+    tmp = _download(db, log)
+    if not tmp:
+        return True
+    try:
+        return _load_from(db, states, tmp, log, time.time())
+    finally:
+        os.remove(tmp)
+
+
+def _load_from(db, states, path, log, when):
+    ok = _load(db, states, path, log)
     if ok:
         db.execute("INSERT OR REPLACE INTO fcc_meta VALUES ('file_time', ?)", (str(when),))
         db.commit()
     return ok
+
+
+def _download(db, log):
+    """Download the license file (about 425 MB) next to the database; its path, or None."""
+    folder = os.path.dirname(db.execute("PRAGMA database_list").fetchone()[2])
+    tmp = os.path.join(folder, "l_LMpriv.download.zip")
+    log(f"FCC: downloading {URL} ...")
+    try:
+        r = subprocess.run(["curl", "-fsSL", "--retry", "2", "--max-time", "3600", "-o", tmp, URL],
+                           capture_output=True, text=True)
+    except FileNotFoundError:
+        log(f"FCC: curl isn't installed; download {URL} by hand and copy it into the fcc folder")
+        return None
+    if r.returncode != 0 or not zipfile.is_zipfile(tmp):
+        log(f"FCC: download failed ({r.stderr.strip() or 'not a zip file'}); keeping the licenses already loaded. "
+            f"The file can also be downloaded by hand from {URL} and copied into the fcc folder.")
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return None
+    log(f"  {os.path.getsize(tmp) / 1e6:.0f} MB")
+    return tmp
 
 
 def _load(db, states, zip_path, log):

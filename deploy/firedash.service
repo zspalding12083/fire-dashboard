@@ -9,7 +9,7 @@ WorkingDirectory=/opt/firedash
 # the package lives at /opt/firedash/firedash/
 Environment=PYTHONPATH=/opt/firedash
 # also loads a state when someone picks it on the settings page
-ExecStart=/usr/bin/python3 -m firedash --db /var/lib/firedash/firedash.db --nfirs-dir /srv/firedash/nfirs serve --port 9480
+ExecStart=/usr/bin/python3 -m firedash --db /var/lib/firedash/firedash.db --nfirs-dir /srv/firedash/nfirs serve --port 9480 --tls-port 9481 --tls-dir /etc/firedash/tls --key-file /etc/firedash/api_key
 # /var/lib/firedash: the database, readable only by the service; /srv/firedash/nfirs: NFIRS zips (read only)
 StateDirectory=firedash
 StateDirectoryMode=0750

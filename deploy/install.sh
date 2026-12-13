@@ -22,6 +22,18 @@ install -d -m 0755 /srv/firedash
 install -d -m 0755 -o "$owner" /srv/firedash/nfirs
 install -d -m 0755 -o "$owner" /srv/firedash/fcc
 
+# HTTPS port 9481 for the WordPress plugin: a self-signed certificate (the plugin pins its key)
+# and a random key the plugin sends with every request. Made once; kept on updates.
+install -d -m 0750 -o root -g firedash /etc/firedash /etc/firedash/tls
+if [ ! -f /etc/firedash/tls/key.pem ]; then
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj "/CN=firedash" \
+    -keyout /etc/firedash/tls/key.pem -out /etc/firedash/tls/cert.pem 2>/dev/null
+fi
+[ -f /etc/firedash/api_key ] || python3 -c "import secrets; print(secrets.token_urlsafe(32))" > /etc/firedash/api_key
+chown root:firedash /etc/firedash/tls/key.pem /etc/firedash/tls/cert.pem /etc/firedash/api_key
+chmod 0640 /etc/firedash/tls/key.pem /etc/firedash/api_key
+chmod 0644 /etc/firedash/tls/cert.pem
+
 install -m 0644 deploy/firedash.service deploy/firedash-refresh.service deploy/firedash-refresh.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now firedash-refresh.timer
@@ -38,6 +50,9 @@ fi
 systemctl --no-pager --lines=0 status firedash.service
 systemctl list-timers --no-pager firedash-refresh.timer
 echo "dashboard: http://$(hostname -I | awk '{print $1}'):9480/"
+pin=$(openssl x509 -in /etc/firedash/tls/cert.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)
+echo "WordPress plugin settings: port 9481, certificate pin sha256//$pin"
+echo "  key: sudo cat /etc/firedash/api_key"
 echo "NFIRS zips: copy them into /srv/firedash/nfirs (read at the nightly refresh)"
 echo "FCC licenses: copy l_LMpriv.zip into /srv/firedash/fcc (weekly file; read at the nightly refresh)"
 command -v unzip >/dev/null || echo "WARNING: install unzip (apt install unzip): the 2020+ NFIRS files need it"
