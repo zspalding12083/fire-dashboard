@@ -725,7 +725,7 @@ async function viewState(st, qy) {
 function deptTable(host, depts, meta, { showCounty = false, showBased = false } = {}) {
   sortTable(host, [
     { k: 'department', label: 'Department', wrap: true, render: (r) => link('#/dept/' + r.neris_id, r.department) },
-    ...(showBased ? [{ k: 'based', label: 'Here', render: (r) => r.based_here ? 'Based here' : 'Station here' }] : []),
+    ...(showBased ? [{ k: 'based', label: 'Here', render: (r) => { if (r.based_here) return 'Based here'; const e = document.createElement('span'); e.textContent = 'Station here'; e.title = (r.stations_here || []).join('; '); e.style.textDecoration = 'underline dotted'; return e; } }] : []),
     ...(showCounty ? [{ k: 'county', label: 'County', opt: true }] : []),
     ...(meta.state === 'NY' ? [{ k: 'nys_fdid', label: 'NYS FDID', opt: true }] : []),
     { k: 'type', label: 'Type', opt: true },
@@ -839,7 +839,7 @@ async function viewTown(st, town, geoid, qy) {
   const order = [...depts].sort((a, b) => b.incidents - a.incidents);
   redraw = () => {
     hbars($('#chart-depts'), order.map((d) => ({ label: d.short, v: d.incidents, color: statusColor(d.status), href: '#/dept/' + d.neris_id,
-      tip: [d.department, d.based_here ? 'Based here' : 'Has a station here', fmt(d.incidents) + ' incidents'] })), `Bar chart of incidents for departments in ${town}`, 18);
+      tip: [d.department, d.based_here ? 'Based here' : 'Station here: ' + (d.stations_here || []).join('; '), fmt(d.incidents) + ' incidents'] })), `Bar chart of incidents for departments in ${town}`, 18);
     if (HY) HY.draw();
   };
   const HY = H ? historyYears({ H, scope: geoid ? { path: 'muni/' + geoid } : { path: 'town/' + st, name: town }, nerisYear: meta.year, nerisTotal: incBased, initial: qy }) : null;

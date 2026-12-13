@@ -301,9 +301,8 @@ def town(db, st, name):
     meta.update(town=name)
     key = name.strip().upper()
     ids = {r["neris_id"] for r in v.q("SELECT neris_id FROM departments WHERE state=? AND upper(trim(city))=?", st, key)}
-    via_station = {r["d"] for r in v.q(
-        "SELECT DISTINCT department_neris_id d FROM stations WHERE department_neris_id >= ? AND "
-        "department_neris_id < ? AND upper(trim(city))=?", v.lo, v.hi, key)}
+    via_station = _stations_here(v, "s.department_neris_id >= ? AND s.department_neris_id < ? AND "
+                                    "upper(trim(s.city))=?", (v.lo, v.hi, key))
     out = _place(db, v, st, meta, ids, via_station)
     if out:
         # the town(s) or cities this place name sits in, from where its departments are
@@ -327,7 +326,7 @@ def muni(db, geoid):
     meta = v.meta()
     meta.update(town=m["label"], muni=geoid, county_fips=m["county"], county_name=county_name(m["county"]))
     ids = {r["neris_id"] for r in v.q("SELECT neris_id FROM departments WHERE muni=?", geoid)}
-    via_station = {r["d"] for r in v.q("SELECT DISTINCT department_neris_id d FROM stations WHERE muni=?", geoid)}
+    via_station = _stations_here(v, "s.muni=?", (geoid,))
     out = _place(db, v, st, meta, ids, via_station) or {"meta": meta, "departments": [], "history": None}
     # the place names (hamlets, villages, post offices) its departments give as their address
     out["places"] = [r["city"] for r in v.q(
@@ -335,8 +334,31 @@ def muni(db, geoid):
     return out
 
 
+# about 250 m: closer than this, a unit-less station is taken to be another department's firehouse
+NEAR_LAT, NEAR_LON = 0.00225, 0.003
+
+
+def _stations_here(v, where, args):
+    """{department: [station names]} for the stations matching `where` (alias s).
+    Some departments list firehouses they run mutual aid to, training sites, or a placeholder such as
+    "County ERROR" as stations of their own. So: a station named as an error never counts; for a
+    department that lists units, only its stations with units count; for one that lists none, a
+    station counts unless it is on top of another department's station."""
+    out = {}
+    for r in v.q(f"""SELECT s.department_neris_id d, s.station_name name FROM stations s
+                     WHERE {where} AND coalesce(s.station_name, '') NOT LIKE '%error%'
+                     AND (coalesce(s.unit_count, 0) > 0 OR (
+                       NOT EXISTS (SELECT 1 FROM stations u WHERE u.department_neris_id = s.department_neris_id
+                                   AND u.unit_count > 0) AND NOT EXISTS (
+                         SELECT 1 FROM stations o WHERE o.department_neris_id <> s.department_neris_id
+                           AND s.lat IS NOT NULL AND o.lat BETWEEN s.lat - {NEAR_LAT} AND s.lat + {NEAR_LAT}
+                           AND o.lon BETWEEN s.lon - {NEAR_LON} AND s.lon + {NEAR_LON})))""", *args):
+        out.setdefault(r["d"], []).append(r["name"] or "unnamed station")
+    return out
+
+
 def _place(db, v, st, meta, ids, via_station):
-    allids = sorted(ids | via_station)
+    allids = sorted(ids | set(via_station))
     if not allids:
         return None
     q = ",".join("?" * len(allids))
@@ -346,6 +368,8 @@ def _place(db, v, st, meta, ids, via_station):
         out["departments"] = _dept_rows(v, depts, str(meta["year"]), meta["reporting_threshold"])
         for d in out["departments"]:
             d["based_here"] = d["neris_id"] in ids
+            if not d["based_here"]:
+                d["stations_here"] = via_station.get(d["neris_id"], [])
     # NFIRS history of the departments based here (one with only a station here would add all its calls)
     fdids = sorted({d["nfirs_fdid"] for d in depts if d["nfirs_fdid"] and (d["neris_id"] in ids or not ids)})
     if fdids:
