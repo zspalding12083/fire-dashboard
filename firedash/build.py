@@ -556,8 +556,8 @@ def _coverage(v, d):
     hq = v.q("SELECT geoid, label FROM municipalities WHERE geoid=?", d["muni"]) if d.get("muni") else []
     towns = v.q("""SELECT m.geoid, m.label, j.share FROM dept_muni j JOIN municipalities m ON m.geoid = j.muni
                    WHERE j.neris_id=? AND j.share >= 0.01 ORDER BY j.share DESC""", d["neris_id"])
-    places = v.q("""SELECT p.name, p.muni FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
-                    WHERE x.neris_id=? ORDER BY p.name""", d["neris_id"])
+    places = v.q("""SELECT p.name, p.muni, m.label town FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
+                    LEFT JOIN municipalities m ON m.geoid = p.muni WHERE x.neris_id=? ORDER BY p.name""", d["neris_id"])
     return {"hq": hq[0] if hq else None, "towns": towns, "min_share": COVER_MIN, "places": places}
 
 

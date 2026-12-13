@@ -491,6 +491,11 @@ function historyYears({ H, scope, nerisYear, nerisTotal, initial, onChange = nul
   if (onChange) onChange(hy);
   return { draw, set };
 }
+// a hamlet named like its town ("Esopus" in the Town of Esopus) is labeled as the hamlet
+const townBase = (label) => (label || '').replace(/^(Town|City|Village|Township|Borough|Plantation|Charter Township) of /, '');
+const sameAsTown = (name, townLabel) => !!townLabel && name.toLowerCase() === townBase(townLabel).toLowerCase();
+const hamletLabel = (name, townLabel) => sameAsTown(name, townLabel) ? `${name} (hamlet)` : name;
+const hamletPhrase = (name, townLabel) => sameAsTown(name, townLabel) ? `the hamlet of ${name}` : name;
 // one sentence for the page summary: where the department's own district is
 function coverageLine(c) {
   const t = c ? c.towns.filter((x) => x.share >= c.min_share) : [];
@@ -500,8 +505,11 @@ function coverageLine(c) {
   const items = t.map((x) => `<a href="#/muni/${x.geoid}">${esc(x.label)}</a> (${pc(x)})`);
   return ` Its district covers ${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}.`;
 }
-const placesLine = (c) => c && c.places && c.places.length
-  ? ` It includes ${c.places.length === 1 ? esc(c.places[0].name) : c.places.slice(0, -1).map((p) => esc(p.name)).join(', ') + ' and ' + esc(c.places[c.places.length - 1].name)}.` : '';
+const placesLine = (c) => {
+  if (!c || !c.places || !c.places.length) return '';
+  const n = c.places.map((p) => esc(hamletPhrase(p.name, p.town)));
+  return ` It includes ${n.length === 1 ? n[0] : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]}.`;
+};
 // the department profile's "Based in" and "District covers" rows
 function coverageRows(c) {
   if (!c) return '';
@@ -512,7 +520,7 @@ function coverageRows(c) {
   }).join('');
   return `${c.hq ? `<dt>Based in</dt><dd>${town(c.hq)}</dd>` : ''}
     <dt>District covers</dt><dd>${rows || '<span class="fd-muted">No jurisdiction boundary in NERIS</span>'}${rows ? '<div class="fd-muted" style="font-size:12px">Share of the land in its NERIS jurisdiction (rivers and lakes left out)</div>' : ''}</dd>
-    ${c.places && c.places.length ? `<dt>Places in its district</dt><dd>${c.places.map((p) => esc(p.name)).join(', ')}<div class="fd-muted" style="font-size:12px">Named hamlets and villages (USGS place names) inside its NERIS jurisdiction</div></dd>` : ''}`;
+    ${c.places && c.places.length ? `<dt>Places in its district</dt><dd>${c.places.map((p) => esc(hamletLabel(p.name, p.town))).join(', ')}<div class="fd-muted" style="font-size:12px">Named hamlets and villages (USGS place names) inside its NERIS jurisdiction</div></dd>` : ''}`;
 }
 const historyNote = `NFIRS (the National Fire Incident Reporting System) was the national system until NERIS replaced it in January 2026. Its categories differ from NERIS's, so the ${'2026'} bar is shown in gray as a single total. Reporting to NFIRS was voluntary in many places, and what a state passed on changed over the years: some sent only fires, or fires and hazards, in early years (New York sent EMS calls only from 2014), and the 1980s–1990s releases (NFIRS 4.1) hold fires only. So a low year, or a missing category, can mean missing reports rather than fewer calls. A department's own call log is often higher than its NFIRS count: NFIRS holds only the reports that reached FEMA, and whole months are sometimes missing. Response time is alarm to first arrival, where both were recorded.`;
 const noHistory = () => `<section class="fd-card"><h2 class="fd-card-h">History before 2026</h2><p class="fd-card-sub">No NFIRS history is loaded for this ${'state'} yet. <a href="#/settings">Settings</a> explains how to add it.</p></section>`;
@@ -876,7 +884,7 @@ async function viewTown(st, town, geoid, qy) {
   const where = geoid
     ? `<p class="fd-card-sub">A department is <b>based here</b> when its headquarters on the NERIS map is inside the Census Bureau's boundary for ${esc(town)}. One based elsewhere is listed when at least 4% of the land in its own NERIS jurisdiction is in ${esc(town)} (rivers and lakes don't count), or, for a department that hasn't drawn a jurisdiction, when it has a station here. Only the departments based here count toward the history below.</p>
        ${data.hamlets && data.hamlets.length ? `<p style="margin-bottom:0"><b>Hamlets and villages</b> <span class="fd-muted">and the department whose district each is in</span></p>
-       <ul class="fd-hamlets">${data.hamlets.map((h) => `<li>${esc(h.name)}${h.departments.length ? ' — ' + h.departments.map((x) => `<a href="#/dept/${x.neris_id}">${esc(x.short)}</a>`).join(', ') : ' <span class="fd-muted">— no district drawn</span>'}</li>`).join('')}</ul>` : ''}
+       <ul class="fd-hamlets">${data.hamlets.map((h) => `<li>${esc(hamletLabel(h.name, town))}${h.departments.length ? ' — ' + h.departments.map((x) => `<a href="#/dept/${x.neris_id}">${esc(x.short)}</a>`).join(', ') : ' <span class="fd-muted">— no district drawn</span>'}</li>`).join('')}</ul>` : ''}
        ${data.places && data.places.length ? `<p class="fd-card-sub" style="margin-top:10px">Mailing addresses of the departments based here: ${data.places.map(([p, who]) => {
          const same = who.length === 1 && who[0].toLowerCase() === titleCase(p).toLowerCase();
          return `<a href="#/town/${st}/${encodeURIComponent(titleCase(p))}">${esc(titleCase(p))}</a>${same ? '' : ` (${esc(who.join(', '))})`}`;
