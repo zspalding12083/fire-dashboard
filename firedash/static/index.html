@@ -97,8 +97,9 @@ a:hover{text-decoration:underline}
 .fd-search li.fd-sr-none{display:block;color:var(--muted);cursor:default}
 .fd-gear{font-size:14px;white-space:nowrap}
 .fd-topleft{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.fd-home{font-size:14px;white-space:nowrap;padding:3px 10px;border:1px solid var(--border);border-radius:999px;text-decoration:none}
-.fd-home:hover{background:var(--panel)}
+.fd-homelink{font-size:14px;white-space:nowrap;padding:3px 10px;border:1px solid var(--border);border-radius:999px;text-decoration:none}
+.fd-homelink:hover{background:var(--panel)}
+.fd-up{text-decoration:none;white-space:nowrap}
 .fd-hamlets{columns:2;column-gap:20px;margin:6px 0 0;padding:0;list-style:none;font-size:13px}
 .fd-hamlets li{break-inside:avoid;margin:0 0 3px}
 .fd-titlerow{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
@@ -127,7 +128,7 @@ code{font-size:12px;background:color-mix(in srgb,var(--line) 60%,transparent);pa
 <div class="fd">
   <div class="fd-top">
     <div class="fd-topleft">
-      <a href="#/" class="fd-home" title="Back to your start page (pick it in Settings or with “Make this my start page”)">⌂ Home</a>
+      <a href="#/" class="fd-homelink" title="Back to your start page (pick it in Settings or with “Make this my start page”)">⌂ Home</a>
       <nav class="fd-crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
     </div>
     <div class="fd-tools">
@@ -517,12 +518,12 @@ const historyNote = `NFIRS (the National Fire Incident Reporting System) was the
 const noHistory = () => `<section class="fd-card"><h2 class="fd-card-h">History before 2026</h2><p class="fd-card-sub">No NFIRS history is loaded for this ${'state'} yet. <a href="#/settings">Settings</a> explains how to add it.</p></section>`;
 
 // ---------- shared page bits ----------
-function header(meta, title, lede, extra = '') {
+function header(meta, title, lede, extra = '', up = '') {
   const refreshed = meta.refreshed ? 'Data refreshed ' + new Date(meta.refreshed).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) + '.' : '';
   const la = meta.last_attempt;
   const stale = la && !la.ok ? `<p class="fd-stale">The last refresh (${esc(new Date(la.finished).toLocaleString())}) failed, so this is older data: ${esc(la.message)}</p>` : '';
   const window_ = meta.months ? `${monthName(meta.months[0])} – ${monthName(meta.months[meta.months.length - 1])}` : '—';
-  return `<header><div class="fd-titlerow"><h1 class="fd-title">${esc(title)}</h1>${homeButton()}</div><p class="fd-lede">${lede}</p>
+  return `<header><div class="fd-titlerow"><h1 class="fd-title">${esc(title)}</h1>${up}${homeButton()}</div><p class="fd-lede">${lede}</p>
     <p class="fd-note">Incidents cover ${window_}, from NERIS Public (published about 60 days late). Departments report voluntarily and unevenly, so these counts are a floor, not a total. ${refreshed}</p>${stale}${extra}</header>`;
 }
 function homeButton() {
@@ -909,10 +910,14 @@ async function viewDept(id, month, hyear) {
   if (s) await setState(s.state);
   const data = await getJSON(`api/dept/${id}.json` + (month ? `?month=${month}` : ''));
   const { meta, department: d } = data;
-  crumbs([stateCrumb(meta.state, meta.state_name), ...(d.fips && d.county ? [{ label: d.county, href: '#/county/' + d.fips }] : []), { label: d.department || d.name }]);
+  // its town: the Census municipality its headquarters is in, else the town in its address
+  const townLink = data.coverage && data.coverage.hq ? { label: data.coverage.hq.label, href: '#/muni/' + data.coverage.hq.geoid }
+    : d.city ? { label: titleCase(d.city), href: `#/town/${meta.state}/${encodeURIComponent(titleCase(d.city))}` } : null;
+  crumbs([stateCrumb(meta.state, meta.state_name), ...(d.fips && d.county ? [{ label: d.county, href: '#/county/' + d.fips }] : []), ...(townLink ? [townLink] : []), { label: d.department || d.name }]);
   document.title = d.department || d.name;
+  const up = townLink ? `<a class="fd-chip fd-up" href="${townLink.href}" title="All the departments in ${esc(townLink.label)}">↑ ${esc(townLink.label)}</a>` : '';
   const V = $('#view');
-  if (!meta.year || !data.detail) { V.innerHTML = header(meta, d.department || d.name, 'No incident data yet.'); wireHome(); return; }
+  if (!meta.year || !data.detail) { V.innerHTML = header(meta, d.department || d.name, 'No incident data yet.', '', up); wireHome(); return; }
   const X = data.detail, H = data.history;
   const period = month ? monthName(month) : `${meta.year} to date`;
   const go = (m) => { location.hash = `#/dept/${id}` + (m && m !== month ? '/' + m : ''); };
@@ -921,7 +926,7 @@ async function viewDept(id, month, hyear) {
   const aidRec = X.aid.filter((a) => /received/i.test(a.label)).reduce((a, x) => a + x.n, 0);
   const placeholderCount = data.stations.filter((x) => x.placeholder).length;
   V.innerHTML = header(meta, d.department,
-    `${esc(d.type || 'Fire')} department in ${esc(d.city || '')}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`) +
+    `${esc(d.type || 'Fire')} department in ${esc(d.city || '')}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`, '', up) +
     `<div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
         <option value="${meta.year}">${meta.year} so far (NERIS)</option>
         ${[...H.years].reverse().map((y) => `<option value="${y.year}">${y.year} (NFIRS)</option>`).join('')}</select></label>` : ''}
