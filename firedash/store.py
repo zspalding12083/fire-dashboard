@@ -143,6 +143,10 @@ CREATE INDEX IF NOT EXISTS nfirs_year_sy ON nfirs_year(state, year);
 CREATE TABLE IF NOT EXISTS dept_pop (
   neris_id TEXT PRIMARY KEY, population INTEGER, housing_units INTEGER
 );
+-- the same for each municipality (Census town, city ...)
+CREATE TABLE IF NOT EXISTS muni_pop (
+  geoid TEXT PRIMARY KEY, state TEXT, population INTEGER, housing_units INTEGER
+);
 -- FCC radio licenses held by fire organizations, matched to departments (see fcc.py)
 CREATE TABLE IF NOT EXISTS fcc_license (
   usi INTEGER PRIMARY KEY, state TEXT, call_sign TEXT, name TEXT, city TEXT, service TEXT,
@@ -393,7 +397,8 @@ def fetch_small(state, log):
     except Exception as e:   # noqa: BLE001 - an extra: the previous places are kept
         log(f"  named places skipped: {e}")
         out["places"] = None
-    out["coverage"], out["place_dept"], out["dept_pop"] = coverage(state, p, out["municipalities"], out["places"], log)
+    out["coverage"], out["place_dept"], out["dept_pop"], out["muni_pop"] = coverage(
+        state, p, out["municipalities"], out["places"], log)
     return out
 
 
@@ -451,7 +456,7 @@ def coverage(state, prefix, munis, places, log):
     each boundary contains. None, None if the boundaries can't be had: the previous ones are kept
     then, as this is an extra."""
     if not munis:
-        return None, None, None
+        return None, None, None, None
     try:
         log(f"{state}: fetching jurisdiction boundaries ...")
         juris = sources.jurisdictions(prefix)
@@ -466,24 +471,29 @@ def coverage(state, prefix, munis, places, log):
         inside = geo.containing(juris, [(p["gaz_id"], p["lon"], p["lat"]) for p in places]) if places else None
     except Exception as e:   # noqa: BLE001 - towns fall back to station locations
         log(f"  jurisdiction boundaries skipped: {e}")
-        return None, None, None
+        return None, None, None, None
     inside = [(g, n, None, None) for g, n in inside] if inside is not None else None
     if inside is not None:
         try:
             inside = _zip_hamlets(state, places, juris, water, inside, log)
         except Exception as e:   # noqa: BLE001 - hamlets keep the point rule
             log(f"  ZIP areas skipped: {e}")
-    pop = None
+    pop = mpop = None
     try:
         log(f"{state}: fetching 2020 Census blocks ...")
         blk = sources.blocks(STATES[state][0])
-        log(f"  {len(blk)} populated blocks; placing them in districts ...")
-        pop = {}
-        for i, k in geo.containing(juris, [(i, x, y) for i, (x, y, _, _) in enumerate(blk)]):
-            p = pop.setdefault(k, [0, 0])
-            p[0] += blk[i][2]
-            p[1] += blk[i][3]
-        pop = [(k, v[0], v[1]) for k, v in pop.items()]
+        pts = [(i, x, y) for i, (x, y, _, _) in enumerate(blk)]
+
+        def add_up(polys):
+            tot = {}
+            for i, k in geo.containing(polys, pts):
+                t = tot.setdefault(k, [0, 0])
+                t[0] += blk[i][2]
+                t[1] += blk[i][3]
+            return tot
+        log(f"  {len(blk)} populated blocks; placing them in districts and towns ...")
+        pop = [(k, v[0], v[1]) for k, v in add_up(juris).items()]
+        mpop = [(k, state, v[0], v[1]) for k, v in add_up(mp).items()]
     except Exception as e:   # noqa: BLE001 - an extra; keep what was there
         log(f"  Census blocks skipped: {e}")
     rows = []
@@ -492,7 +502,7 @@ def coverage(state, prefix, munis, places, log):
             if v / land >= 0.005:
                 t = town_land.get(g)
                 rows.append((k, g, round(v / land, 4), round(min(v / t, 1.0), 4) if t else None))
-    return rows, inside, pop
+    return rows, inside, pop, mpop
 
 
 def stage_incidents(db, state, tz_of, default_tz, log):
@@ -577,6 +587,9 @@ def write_state(db, state, raw):
         if raw.get("place_dept") is not None:
             db.execute("DELETE FROM place_dept WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
             db.executemany("INSERT OR REPLACE INTO place_dept (gaz_id, neris_id, share, zip) VALUES (?,?,?,?)", raw["place_dept"])
+        if raw.get("muni_pop") is not None:
+            db.execute("DELETE FROM muni_pop WHERE state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO muni_pop VALUES (?,?,?,?)", raw["muni_pop"])
         if raw.get("dept_pop") is not None:
             db.execute("DELETE FROM dept_pop WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
             db.executemany("INSERT OR REPLACE INTO dept_pop VALUES (?,?,?)", raw["dept_pop"])
@@ -703,7 +716,7 @@ def drop_state(db, state):
             db.execute(f"DELETE FROM {t} WHERE {c} >= ? AND {c} < ?", (lo, hi))
         db.execute(f"DROP TABLE IF EXISTS {inc_table(state)}")
         db.execute("DELETE FROM fcc_freq WHERE usi IN (SELECT usi FROM fcc_license WHERE state=?)", (state,))
-        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc"):
+        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc", "muni_pop"):
             db.execute(f"DELETE FROM {t} WHERE state=?", (state,))
         db.execute("DELETE FROM loaded_states WHERE state=?", (state,))
         db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,NULL,?,?)",

@@ -115,8 +115,11 @@ tr[tabindex]{cursor:pointer}
 .fd-homelink{font-size:14px;white-space:nowrap;padding:3px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none}
 .fd-homelink:hover{background:var(--panel)}
 .fd-up{text-decoration:none;white-space:nowrap}
-.fd-hamlets{columns:2;column-gap:20px;margin:6px 0 0;padding:0;list-style:none;font-size:13px}
-.fd-hamlets li{break-inside:avoid;margin:0 0 3px}
+.fd-hamtab th{cursor:default}.fd-hamtab tbody th{font-weight:600;color:var(--fg);text-align:left;white-space:nowrap;vertical-align:top}
+.fd-hamtab td{vertical-align:top}
+.fd-covers{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:2px 18px}.fd-covers li{white-space:nowrap}
+.fd-sharebar{display:inline-block;width:48px;height:7px;background:var(--line);border-radius:4px;vertical-align:middle;overflow:hidden}
+.fd-sharebar i{display:block;height:100%;background:var(--accent-strong)}
 .fd-titlerow{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
 .fd-home{font-size:12px;padding:2px 10px}
 .fd-section{font-family:var(--serif);font-weight:400;font-size:22px;margin:10px 0 -6px}
@@ -929,15 +932,21 @@ async function viewTown(st, town, geoid, qy) {
   const incBased = based.reduce((a, d) => a + d.incidents, 0);
   const where = geoid
     ? `<p class="fd-card-sub">A department is <b>based here</b> when its headquarters on the NERIS map is inside the Census Bureau's boundary for ${esc(town)}. One based elsewhere is listed when at least 4% of the land in its own NERIS jurisdiction is in ${esc(town)} (rivers and lakes don't count), or, for a department that hasn't drawn a jurisdiction, when it has a station here. The “of town” figures are how much of this town’s land each department’s jurisdiction covers. Only the departments based here count toward the history below.</p>
-       ${data.hamlets && data.hamlets.length ? `<p style="margin-bottom:0"><b>Hamlets and villages</b> <span class="fd-muted">and the department whose district each is in</span></p>
-       <ul class="fd-hamlets">${data.hamlets.map((h) => `<li>${esc(hamletLabel(h.name, town))}${h.zip ? ` <span class="fd-muted" title="Measured by its Census ZIP code area">${esc(h.zip)}</span>` : ''}${h.departments.length ? ' — ' + h.departments.map((x) => `<a href="#/dept/${x.neris_id}">${esc(x.short)}</a>${h.departments.length > 1 && x.share != null ? ` <span class="fd-muted">${pctText(x.share)}</span>` : ''}`).join(', ') : ' <span class="fd-muted">— no district drawn</span>'}</li>`).join('')}</ul>
-       <p class="fd-card-sub" style="margin-top:4px"><b>Which department covers each hamlet comes from federal data, not local fire district maps:</b> each department's jurisdiction boundary as drawn in NERIS (U.S. Fire Administration), USGS hamlet locations, and Census Bureau ZIP code areas. A hamlet with its own post office is measured by its ZIP code area, and each department with at least 10% of that area's land is listed with its share. Other hamlets go by the district their USGS map point is in. Where the departments' own boundaries in NERIS are off, this will be too.</p>` : ''}
        ${data.places && data.places.length ? `<p class="fd-card-sub" style="margin-top:10px">Mailing addresses of the departments based here: ${data.places.map(([p, who]) => {
          const same = who.length === 1 && who[0].toLowerCase() === titleCase(p).toLowerCase();
          return `<a href="#/town/${st}/${encodeURIComponent(titleCase(p))}">${esc(titleCase(p))}</a>${same ? '' : ` (${esc(who.join(', '))})`}`;
        }).join(', ')}. A mailing address gives the post office, which can be in another town.</p>` : ''}`
     : `<p class="fd-card-sub">This page goes by the town departments and stations give in their NERIS address. A hamlet or village address belongs to a larger town or city${data.part_of && data.part_of.length ? '' : ', but none could be placed for this one'}.</p>
        ${data.part_of && data.part_of.length ? `<p>Part of ${data.part_of.map((m) => `<a href="#/muni/${m.geoid}">${esc(m.label)}</a>`).join(', ')}</p>` : ''}`;
+  // hamlets and villages, with the department(s) covering each; a share bar when it's split
+  const hamletCard = geoid && data.hamlets && data.hamlets.length ? `<section class="fd-card"><h2 class="fd-card-h">Hamlets and villages in ${esc(town)}</h2>
+    <p class="fd-card-sub"><b>Which department covers each one comes from federal data, not local fire district maps:</b> each department's jurisdiction boundary as drawn in NERIS (U.S. Fire Administration), USGS hamlet locations, and Census Bureau ZIP code areas. A hamlet with its own post office is measured by its ZIP code area, and every department with at least 10% of that area's land is listed with its share; other hamlets go by the district their USGS map point is in. Where a department's boundary in NERIS is off, this will be too.</p>
+    <div class="fd-tablewrap"><table class="fd-table fd-hamtab"><thead><tr><th scope="col">Hamlet or village</th><th scope="col">ZIP code</th><th scope="col">Covered by</th></tr></thead><tbody>
+    ${data.hamlets.map((h) => `<tr><th scope="row">${esc(hamletLabel(h.name, town))}</th><td>${h.zip ? esc(h.zip) : '<span class="fd-muted">—</span>'}</td><td>${h.departments.length
+      ? `<ul class="fd-covers">${h.departments.map((x) => `<li><a href="#/dept/${x.neris_id}">${esc(x.short)}</a>${h.departments.length > 1 && x.share != null
+        ? ` <span class="fd-sharebar" aria-hidden="true"><i style="width:${Math.round(x.share * 100)}%"></i></span> <span class="fd-muted">${pctText(x.share)}</span>` : ''}</li>`).join('')}</ul>`
+      : '<span class="fd-muted">No district drawn in NERIS</span>'}</td></tr>`).join('')}
+    </tbody></table></div></section>` : '';
   const counties = [...new Set(depts.map((d) => d.county).filter(Boolean))];
   V.innerHTML = header(meta, `Fire departments — ${town}, ${st}`,
     `${based.length ? `<b>${fmt(based.length)}</b> department${based.length === 1 ? ' is' : 's are'} based in ${esc(town)}` : `No department lists ${esc(town)} as its home`}${depts.length > based.length ? `, and <b>${fmt(depts.length - based.length)}</b> more ${geoid ? (depts.length - based.length === 1 ? 'covers part of it' : 'cover part of it') : (depts.length - based.length === 1 ? 'has a station here' : 'have stations here')}` : ''}. Together they reported <b>${fmt(inc)}</b> incidents to NERIS in ${meta.year}.`) +
@@ -946,9 +955,15 @@ async function viewTown(st, town, geoid, qy) {
         ${[...H.years].reverse().map((y) => `<option value="${y.year}">${y.year} (NFIRS)</option>`).join('')}</select></label>
         <span class="fd-muted" style="font-size:13px">Past years count the departments based here</span></div>
       <div id="hy-top"></div>` : ''}
+    <section class="fd-tiles fd-tiles-town">
+      ${meta.population != null ? tile('People, 2020 Census', fmt(meta.population), `${fmt(meta.housing_units)} housing units`) : ''}
+      ${tile('Departments based here', fmt(based.length), depts.length > based.length ? `${fmt(depts.length - based.length)} more ${geoid ? 'cover part of it' : 'have stations here'}` : 'No others listed')}
+      ${tile(`Incidents, ${meta.year} so far`, fmt(inc), 'Reported to NERIS by these departments')}
+    </section>
     <div class="fd-grid2"><div id="neris-now">${card('chart-depts', 'Incidents by department', `Reported to NERIS in ${meta.year}; click a department for details`, statusLegend(meta.reporting_threshold))}</div>
       <section class="fd-card"><h2 class="fd-card-h">Where this is</h2>${where}
         <p>${counties.map((c) => { const d = depts.find((x) => x.county === c); return `<a href="#/county/${d.fips}">${esc(c)}</a>`; }).join(', ')}</p></section></div>
+    ${hamletCard}
     ${H ? `<div class="fd-grid2">
       ${card('chart-hist', 'Incidents by year', `${H.years[0].year}–${H.years[H.years.length - 1].year} from NFIRS, then ${meta.year} so far from NERIS`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor))}
       <section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">NFIRS incidents from the ${fmt(H.matched)} department${H.matched === 1 ? '' : 's'} based here and matched to NFIRS; click a year to see it by month</p><div id="tbl-hist" class="fd-scroll"></div></section>

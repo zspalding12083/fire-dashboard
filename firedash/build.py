@@ -335,6 +335,12 @@ def muni(db, geoid):
     m = m[0]
     meta = v.meta()
     meta.update(town=m["label"], muni=geoid, county_fips=m["county"], county_name=county_name(m["county"]))
+    try:   # 2020 Census people and housing units in the town
+        p = v.q("SELECT population, housing_units FROM muni_pop WHERE geoid=?", geoid)
+    except sqlite3.OperationalError:
+        p = []
+    if p:
+        meta.update(population=p[0]["population"], housing_units=p[0]["housing_units"])
     ids = {r["neris_id"] for r in v.q("SELECT neris_id FROM departments WHERE muni=?", geoid)}
     # departments based elsewhere whose own NERIS jurisdiction is partly here (land only); for those
     # without a jurisdiction boundary, a station here
