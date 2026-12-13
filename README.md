@@ -104,6 +104,16 @@ Outside the installer, `python3 -m firedash --db firedash.db snapshot firedash.d
 - `firedash/geo.py` places departments and stations in Census towns (point in polygon).
 - `firedash/build.py` builds the JSON for each page. `firedash/server.py` serves it with caching until the next refresh, and `firedash/static/index.html` is the whole front end, with no build step.
 
+## Accessibility
+
+The pages aim to meet WCAG 2.1 AA, in light and dark mode:
+
+- Text has at least 4.5:1 contrast (3:1 for large text), and links in sentences are underlined, so they don't rely on color.
+- Everything works from the keyboard: sortable column headers are buttons; clickable chart bars and table rows take Enter or Space; focus is always visible; chart tooltips also appear on keyboard focus and close with Escape.
+- Charts have text names, and their numbers are also in tables or labels next to them.
+- A "Skip to content" link, landmarks, labeled controls and an ordered heading outline.
+- Pages reflow to 320 px wide without sideways scrolling (wide tables scroll inside their own box), and motion is reduced when the system asks.
+
 ## License
 
 MIT for the code (see [LICENSE](LICENSE)). The data comes from US federal and New York State public sources; see each source for its terms.

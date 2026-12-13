@@ -12,6 +12,7 @@
   --c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--serif:Georgia,"Times New Roman",serif;
   --gap:16px;--radius:8px;
+  --accent-strong:#1b64be;
 }
 @media (prefers-color-scheme:dark){:root{
   color-scheme:dark;
@@ -23,6 +24,15 @@
 body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.45}
 a{color:var(--link);text-decoration:none}
 a:hover{text-decoration:underline}
+p a,li a,dd a,.fd-lede a,.fd-card-sub a,.fd-sources a{text-decoration:underline;text-underline-offset:2px;text-decoration-thickness:1px}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+svg .fd-click:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+.fd-skip{position:absolute;left:8px;top:-40px;background:var(--panel);color:var(--link);padding:6px 10px;border-radius:6px;z-index:10}
+.fd-skip:focus{top:8px}
+.fd-limits{border-left:3px solid var(--line);padding:2px 0 2px 10px;margin:0 0 4px}
+.fd-sortbtn{all:unset;cursor:pointer;display:inline}
+.fd-sortbtn:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+tr[tabindex]{cursor:pointer}
 .fd{max-width:1320px;margin:0 auto;padding:16px 20px 48px;display:flex;flex-direction:column;gap:22px}
 .fd-crumbs{font-size:13px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .fd-crumbs select{font:inherit;font-size:13px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
@@ -74,7 +84,7 @@ a:hover{text-decoration:underline}
 .fd-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
 [hidden]{display:none!important}
 .fd-lic{margin-top:14px}.fd-lic h3{font-size:15px;margin:0 0 2px}.fd-lic h3 .fd-muted{font-weight:400;margin-left:6px}
-.fd-freqs{width:auto;min-width:360px;font-size:13px;margin-top:6px}.fd-freqs td,.fd-freqs th{padding:3px 12px 3px 0}.fd-freqs th{cursor:default}.fd-freqs .num{text-align:right}
+.fd-freqs{width:auto;font-size:13px;margin-top:6px}.fd-freqwrap{overflow-x:auto;max-width:100%}.fd-freqs td,.fd-freqs th{padding:3px 12px 3px 0}.fd-freqs th{cursor:default}.fd-freqs .num{text-align:right}
 .fd-sources{margin:28px 0 8px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
 .fd-sources h2{font-size:14px;margin:0 0 6px;color:var(--fg)}.fd-sources ul{margin:0 0 8px;padding-left:18px}.fd-sources li{margin:2px 0}
 .fd-yearbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 6px}
@@ -82,10 +92,11 @@ a:hover{text-decoration:underline}
 .fd-yearbar select{font:inherit;padding:4px 6px;margin-left:4px}
 #hy-top #hy-card{margin-top:10px}
 .fd-chip{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:999px;padding:3px 11px;cursor:pointer}
-.fd-chip[aria-pressed=true]{background:var(--primary);border-color:var(--primary);color:#fff}
-.fd-kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13px;margin:0}
+.fd-chip[aria-pressed=true]{background:var(--accent-strong);border-color:var(--accent-strong);color:#fff}
+.fd-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;font-size:13px;margin:0}
 .fd-kv dt{color:var(--muted)}
-.fd-kv dd{margin:0}
+.fd-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+@media (max-width:420px){.fd-kv{grid-template-columns:minmax(0,1fr)}.fd-kv dt{margin-top:6px}}
 .fd-muted{color:var(--muted)}
 .fd-strike{text-decoration:line-through;color:var(--muted)}
 .fd-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -110,7 +121,7 @@ a:hover{text-decoration:underline}
 .fd-home{font-size:12px;padding:2px 10px}
 .fd-section{font-family:var(--serif);font-weight:400;font-size:22px;margin:10px 0 -6px}
 .fd-section .fd-muted{font-family:var(--sans);font-size:13px;margin-left:8px}
-.fd-btn{font:inherit;font-size:14px;background:var(--primary);color:#fff;border:0;border-radius:8px;padding:7px 14px;cursor:pointer}
+.fd-btn{font:inherit;font-size:14px;background:var(--accent-strong);color:#fff;border:0;border-radius:8px;padding:7px 14px;cursor:pointer}
 .fd-btn:disabled{opacity:.6;cursor:default}
 .fd-form label{display:block;font-size:13px;color:var(--muted);margin:0 0 4px}
 .fd-form select,.fd-form input:not([type=radio]){font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 8px;max-width:100%}
@@ -125,10 +136,11 @@ a:hover{text-decoration:underline}
 .fd-progress-inline{display:inline-block;width:120px;vertical-align:middle;margin:0 0 0 8px}
 @keyframes fd-slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
 @media (prefers-reduced-motion:reduce){.fd-progress i{animation:none;width:100%;opacity:.5}}
-code{font-size:12px;background:color-mix(in srgb,var(--line) 60%,transparent);padding:1px 4px;border-radius:4px}
+code{font-size:12px;color:var(--fg);background:color-mix(in srgb,var(--line) 60%,transparent);padding:1px 4px;border-radius:4px}
 </style>
 </head>
 <body>
+<a class="fd-skip" href="#view" onclick="event.preventDefault();document.getElementById('view').focus()">Skip to content</a>
 <div class="fd">
   <div class="fd-top">
     <div class="fd-topleft">
@@ -144,7 +156,7 @@ code{font-size:12px;background:color-mix(in srgb,var(--line) 60%,transparent);pa
       <a href="#/settings" class="fd-gear">Settings</a>
     </div>
   </div>
-  <main id="view" style="display:flex;flex-direction:column;gap:22px"><div class="fd-loading">Loading…</div></main>
+  <main id="view" tabindex="-1" style="display:flex;flex-direction:column;gap:22px"><div class="fd-loading">Loading…</div></main>
 </div>
 
 <script>
@@ -169,6 +181,7 @@ const statusColor = (s) => s === 'Reporting' ? 'var(--primary)' : s === 'Partial
 const CATS = ['Medical', 'Public service', 'No emergency / false alarm', 'Hazardous situation', 'Fire', 'Rescue', 'Law enforcement'];
 const catColor = (c) => { const i = CATS.indexOf(c); return i >= 0 ? `var(--c${i + 1})` : 'var(--chart-muted)'; };
 
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') document.querySelectorAll('.fd-tip').forEach((t) => { t.hidden = true; }); });
 function tip(host) {
   const t = document.createElement('div'); t.className = 'fd-tip'; t.hidden = true; host.appendChild(t);
   return {
@@ -218,6 +231,12 @@ function hbars(host, rows, aria, rowH = 20) {
     const val = el('text', { class: 'fd-val', x: x(d.v) + 4, y: cy, dy: '0.35em' }, g); val.textContent = fmt(d.v);
     g.addEventListener('pointermove', (ev) => t.show(ev, d.tip || [d.label, fmt(d.v)]));
     g.addEventListener('pointerleave', () => t.hide());
+    if (d.href) {
+      g.setAttribute('aria-label', (d.tip || [d.label, fmt(d.v)]).join('. '));
+      g.addEventListener('focus', () => { const r = g.getBoundingClientRect(); t.show({ clientX: r.left + 40, clientY: r.bottom }, d.tip || [d.label, fmt(d.v)]); });
+      g.addEventListener('blur', () => t.hide());
+      svg.setAttribute('role', 'group');
+    }
   });
 }
 
@@ -272,7 +291,7 @@ function stackedBars(host, data, { selected, onPick, order = CATS, color = catCo
     const x0 = m.l + i * bw + (bw - barW) / 2;
     const pick = onPick && !d.disabled;
     const g = el('g', { class: pick ? 'fd-click' : '' }, svg);
-    el('rect', { x: m.l + i * bw, y: m.t, width: bw, height: H - m.t - m.b, style: 'fill:transparent' }, g);
+    const hit = el('rect', { x: m.l + i * bw, y: m.t, width: bw, height: H - m.t - m.b, style: 'fill:transparent' }, g);
     let acc = 0;
     const segs = order.filter((c) => d.by_type[c]).concat(Object.keys(d.by_type).filter((c) => !order.includes(c)));
     segs.forEach((c, k) => {
@@ -287,7 +306,16 @@ function stackedBars(host, data, { selected, onPick, order = CATS, color = catCo
     g.addEventListener('pointermove', (ev) => tp.show(ev, [d.long || d.key, ...(d.disabled ? [] : [fmt(totals[i]) + ' incidents']),
       ...segs.map((c) => `${c}: ${fmt(d.by_type[c])}`), ...(d.note ? [d.note] : []), ...(pick ? [pickHint] : [])]));
     g.addEventListener('pointerleave', () => tp.hide());
-    if (pick) g.addEventListener('click', () => onPick(d.key));
+    if (pick) {
+      g.addEventListener('click', () => onPick(d.key));
+      g.setAttribute('tabindex', '0'); g.setAttribute('role', 'button');
+      g.setAttribute('aria-label', `${d.long || d.key}: ${fmt(totals[i])} incidents. ${pickHint.replace(/^Click/, 'Select')}`);
+      if (selected === d.key) g.setAttribute('aria-pressed', 'true');
+      g.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onPick(d.key); } });
+      g.addEventListener('focus', () => { const r = hit.getBoundingClientRect(); tp.show({ clientX: r.left + r.width / 2, clientY: r.top + 20 }, [d.long || d.key, fmt(totals[i]) + ' incidents', ...segs.map((c) => `${c}: ${fmt(d.by_type[c])}`)]); });
+      g.addEventListener('blur', () => tp.hide());
+      svg.setAttribute('role', 'group');
+    }
   });
 }
 // Months on the x axis: data [{month, by_type}]
@@ -327,11 +355,11 @@ function heatmap(host, heat) {
 }
 
 // Sortable table. cols: [{k, label, num, wrap, render(row) -> Node|string}]
-function sortTable(host, cols, rows, { sortKey, sortDir = -1, rowClass } = {}) {
+function sortTable(host, cols, rows, { sortKey, sortDir = -1, rowClass, rowHint } = {}) {
   let key = sortKey || cols[0].k, dir = sortDir;
   const isNum = (k) => (cols.find((c) => c.k === k) || {}).num;
   host.innerHTML = `<div class="fd-tablewrap"><table class="fd-table"><thead><tr>${cols.map((c) =>
-    `<th data-k="${c.k}" class="${c.num ? 'fd-n' : ''}${c.opt ? ' fd-opt' : ''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
+    `<th data-k="${c.k}" class="${c.num ? 'fd-n' : ''}${c.opt ? ' fd-opt' : ''}"><button type="button" class="fd-sortbtn">${esc(c.label)}</button></th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
   const tb = $('tbody', host);
   const draw = () => {
     const sorted = [...rows].sort((a, b) => {
@@ -344,6 +372,10 @@ function sortTable(host, cols, rows, { sortKey, sortDir = -1, rowClass } = {}) {
     tb.replaceChildren(...sorted.map((r) => {
       const tr = document.createElement('tr');
       if (rowClass) tr.className = rowClass(r) || '';
+      if (rowHint) {   // the host handles row clicks; Enter or Space does the same from the keyboard
+        tr.tabIndex = 0; tr.title = rowHint;
+        tr.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); tr.click(); } });
+      }
       for (const c of cols) {
         const td = document.createElement('td');
         td.className = (c.num ? 'fd-n' : c.wrap ? 'fd-wrap' : '') + (c.opt ? ' fd-opt' : '');
@@ -434,7 +466,7 @@ function historyTable(host, hist) {
     { k: 'fire', label: 'Fire', num: true, render: catCell('fire') },
     { k: 'false_alarm', label: 'False alarm', num: true, render: catCell('false_alarm') },
     { k: 'avg_response', label: 'Avg response min', num: true, render: (r) => r.avg_response == null ? '—' : r.avg_response.toFixed(1) },
-  ], hist.years.map((y) => ({ ...y, year: String(y.year), ems: cell(y, 'Rescue & EMS'), fire: cell(y, 'Fire'), false_alarm: cell(y, 'False alarm') })), { sortKey: 'year', sortDir: -1 });
+  ], hist.years.map((y) => ({ ...y, year: String(y.year), ems: cell(y, 'Rescue & EMS'), fire: cell(y, 'Fire'), false_alarm: cell(y, 'False alarm') })), { sortKey: 'year', sortDir: -1, rowHint: 'Show this year by month' });
 }
 // ---------- one NFIRS year, month by month (any page with history) ----------
 const yearPanel = () => `<section class="fd-card" id="hy-card"><h2 class="fd-card-h">Pick a year</h2><p class="fd-card-sub">Click a year in the chart or the year-by-year table to see it month by month</p><div id="hy-body"></div></section>`;
@@ -1000,6 +1032,7 @@ async function viewDept(id, month, hyear) {
     <section class="fd-card"><h2 class="fd-card-h">Most recent calls</h2><p class="fd-card-sub">${esc(period)}, newest first (up to 100). NERIS Public has no addresses or narratives.</p><div id="tbl-recent"></div></section>
     </div>
     ${H ? `<h2 class="fd-section">History, ${H.years[0].year}–${H.years[H.years.length - 1].year} <span class="fd-muted">NFIRS, as ${esc(titleCase(H.fd.name || ''))}${H.fd.fdid ? ' (FDID ' + esc(H.fd.fdid) + ')' : ''}</span></h2>
+    <p class="fd-note fd-limits"><b>What this history can show was limited by what was required to be recorded at the time.</b> ${historyNote}</p>
     <div class="fd-grid2">
       ${card('chart-hist', 'Incidents by year', `NFIRS ${H.years[0].year}–${H.years[H.years.length - 1].year}, then ${meta.year} so far from NERIS. Click a year to see its months.`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor))}
       <section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">Click a row to see that year by month</p><div id="tbl-hist" class="fd-scroll"></div></section>
@@ -1062,7 +1095,7 @@ async function viewDept(id, month, hyear) {
     { k: 'avg_units', label: 'Units per call', num: true, opt: true, render: (r) => r.avg_units ?? '—' },
     { k: 'aid_given', label: 'Aid given', num: true },
     { k: 'aid_received', label: 'Aid rec’d', num: true },
-  ], months.map((m) => ({ ...m, medical: m.by_type['Medical'] || 0, fire: m.by_type['Fire'] || 0 })), { sortKey: 'month', sortDir: 1, rowClass: (r) => r.month === month ? 'fd-sel' : '' });
+  ], months.map((m) => ({ ...m, medical: m.by_type['Medical'] || 0, fire: m.by_type['Fire'] || 0 })), { sortKey: 'month', sortDir: 1, rowClass: (r) => r.month === month ? 'fd-sel' : '', rowHint: 'Show only this month' });
   $('#tbl-months').addEventListener('click', (ev) => {
     const tr = ev.target.closest('tbody tr'); if (!tr) return;
     const m = months.find((x) => monthName(x.month) === tr.cells[0].textContent); if (m) go(m.month);
@@ -1127,9 +1160,9 @@ function radioCard(r) {
       <h3><a href="${ulsUrl(l.usi)}" target="_blank" rel="noopener noreferrer" title="Open the license in the FCC's ULS">${esc(l.call_sign)} ↗</a>
         <span class="fd-muted">${esc(l.name)}</span></h3>
       <p class="fd-card-sub">${esc(l.service_label || l.service || '')}${l.expire ? ` · expires ${esc(l.expire)}` : ''}${l.lat != null ? ` · transmitter ${gpsHtml(l.lat, l.lon)}` : ''}${l.how === 'site' ? ' · <span title="The licensee name differs from the department\'s, but a transmitter is at one of its stations">matched by transmitter location</span>' : ''}</p>
-      ${l.freqs.length ? `<table class="fd-table fd-freqs"><thead><tr><th class="num">MHz</th><th>Use</th><th>Mode</th><th class="num" title="Highest output power listed">Watts</th></tr></thead><tbody>
+      ${l.freqs.length ? `<div class="fd-freqwrap"><table class="fd-table fd-freqs"><thead><tr><th class="num">MHz</th><th>Use</th><th>Mode</th><th class="num" title="Highest output power listed">Watts</th></tr></thead><tbody>
         ${freqRows(l.freqs).map((f) => `<tr><td class="num">${(+f.mhz).toFixed(4)}</td><td title="${esc(f.classes)}">${esc(f.uses)}</td><td title="${esc(f.emissions)}">${esc(f.modes || '—')}</td><td class="num">${f.watts != null ? fmt(f.watts) : '—'}</td></tr>`).join('')}
-      </tbody></table>` : '<p class="fd-muted">No frequencies listed.</p>'}
+      </tbody></table></div>` : '<p class="fd-muted">No frequencies listed.</p>'}
     </div>`;
   const note = '<p class="fd-muted" style="font-size:12px;margin-top:10px">The FCC lists frequencies, use, mode and power. Channel names (like “Fire Ops”) and tones (CTCSS/DPL) aren\'t part of the license.</p>';
   return `<section class="fd-card" id="radio"><h2 class="fd-card-h">Radio licenses (FCC)</h2>
