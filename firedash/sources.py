@@ -94,6 +94,7 @@ def stations(prefix):
 # Census TIGERweb county subdivisions (towns, cities, townships...), current vintage
 COUSUB = ("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/"
           "Places_CouSub_ConCity_SubMCD/MapServer/1")
+HYDRO = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Hydro/MapServer/1"
 
 
 def municipalities(state_fips):
@@ -109,6 +110,33 @@ def municipalities(state_fips):
         off += len(feats)
         if not feats or not j.get("exceededTransferLimit"):
             return out
+
+
+def _polygons(layer_url, params, page=2000):
+    """Every polygon matching `params`: list of (attributes, rings) in WGS84."""
+    out, off = [], 0
+    while True:
+        j = _query(layer_url, {**params, "returnGeometry": "true", "outSR": 4326, "geometryPrecision": 5,
+                               "orderByFields": "OBJECTID", "resultOffset": off, "resultRecordCount": page})
+        feats = j.get("features", [])
+        out += [(f["attributes"], (f.get("geometry") or {}).get("rings", [])) for f in feats]
+        off += len(feats)
+        if not feats or not j.get("exceededTransferLimit"):
+            return out
+
+
+def jurisdictions(prefix):
+    """Departments' own jurisdiction boundaries from NERIS: list of (neris_id, rings), simplified to about 20 m."""
+    return [(a["neris_id"], r) for a, r in _polygons(NERIS_DEPTS + "/2", {
+        "where": f"neris_id LIKE '{prefix}%'", "outFields": "neris_id", "maxAllowableOffset": 0.0002}) if r]
+
+
+def water(bbox, min_m2=20000):
+    """Census water areas (rivers, lakes, ponds) of at least `min_m2` within bbox (west, south, east, north)."""
+    return [r for _, r in _polygons(HYDRO, {
+        "where": f"AREAWATER >= {int(min_m2)}", "outFields": "OBJECTID", "maxAllowableOffset": 0.0002,
+        "geometry": ",".join(str(v) for v in bbox), "geometryType": "esriGeometryEnvelope", "inSR": 4326,
+        "spatialRel": "esriSpatialRelIntersects"}, page=1000) if r]
 
 
 def units(prefix):

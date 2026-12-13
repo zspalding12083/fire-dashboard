@@ -49,3 +49,146 @@ class Locator:
             if x0 <= lon <= x1 and y0 <= lat <= y1 and _inside(lon, lat, rings):
                 return geoid
         return None
+
+
+# ---------- how much of each department's jurisdiction is land in each municipality ----------
+# Scanline overlay: each jurisdiction is cut by evenly spaced rows, and along each row the stretches
+# inside the jurisdiction, inside each municipality and inside water are measured exactly. Shares
+# are land length in a municipality over the jurisdiction's land length, summed over the rows.
+
+def _bbox(rings):
+    xs = [p[0] for r in rings for p in r]
+    ys = [p[1] for r in rings for p in r]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+class _Index:
+    """Polygons bucketed by 0.25-degree cells, to find the ones near a box quickly."""
+    CELL = 0.25
+
+    def __init__(self, features):
+        self.items, self.cells = [], {}
+        for key, rings in features:
+            if not rings:
+                continue
+            b = _bbox(rings)
+            n = len(self.items)
+            self.items.append((key, rings, b))
+            for cx in range(int(b[0] // self.CELL), int(b[2] // self.CELL) + 1):
+                for cy in range(int(b[1] // self.CELL), int(b[3] // self.CELL) + 1):
+                    self.cells.setdefault((cx, cy), []).append(n)
+
+    def near(self, b):
+        seen = set()
+        for cx in range(int(b[0] // self.CELL), int(b[2] // self.CELL) + 1):
+            for cy in range(int(b[1] // self.CELL), int(b[3] // self.CELL) + 1):
+                seen.update(self.cells.get((cx, cy), ()))
+        for n in seen:
+            key, rings, ib = self.items[n]
+            if ib[0] <= b[2] and ib[2] >= b[0] and ib[1] <= b[3] and ib[3] >= b[1]:
+                yield key, rings
+
+
+def _edges(rings, b):
+    """Edges that can cross rows inside box b: (left, mid). `left` lie wholly west of the box and only
+    set whether a row starts inside; `mid` overlap the box in x."""
+    left, mid = [], []
+    for ring in rings:
+        for i in range(len(ring)):
+            xa, ya = ring[i - 1]
+            xb, yb = ring[i]
+            if ya == yb or max(ya, yb) < b[1] or min(ya, yb) > b[3]:
+                continue
+            if max(xa, xb) < b[0]:
+                left.append((xa, ya, xb, yb))
+            elif min(xa, xb) <= b[2]:
+                mid.append((xa, ya, xb, yb))
+    return left, mid
+
+
+def _row(edges, y, x0, x1):
+    """Stretches [a, b] of the row at height y, within x0..x1, that are inside the polygon."""
+    left, mid = edges
+    inside = sum(1 for xa, ya, xb, yb in left if (ya > y) != (yb > y)) % 2 == 1
+    xs = sorted(xa + (y - ya) * (xb - xa) / (yb - ya) for xa, ya, xb, yb in mid if (ya > y) != (yb > y))
+    out, start = [], x0 if inside else None
+    for x in xs:
+        if x <= x0:
+            inside = not inside
+            start = x0 if inside else None
+            continue
+        if x >= x1:
+            break
+        if inside:
+            out.append((start, x))
+            start = None
+        else:
+            start = x
+        inside = not inside
+    if inside and start is not None:
+        out.append((start, x1))
+    return out
+
+
+def _cut(a, b):
+    """Stretches of a that are not in b (both sorted, non-overlapping)."""
+    out = []
+    for s, e in a:
+        for bs, be in b:
+            if be <= s or bs >= e:
+                continue
+            if bs > s:
+                out.append((s, bs))
+            s = max(s, be)
+            if s >= e:
+                break
+        if s < e:
+            out.append((s, e))
+    return out
+
+
+def _overlap(a, b):
+    total, i, j = 0.0, 0, 0
+    while i < len(a) and j < len(b):
+        s, e = max(a[i][0], b[j][0]), min(a[i][1], b[j][1])
+        if e > s:
+            total += e - s
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return total
+
+
+def land_shares(jurisdictions, munis, water, rows=150):
+    """{jurisdiction key: {municipality geoid: share of the jurisdiction's land}}.
+    jurisdictions, munis: (key, rings); water: rings."""
+    mi = _Index(munis)
+    wi = _Index([(None, r) for r in water])
+    out = {}
+    for key, rings in jurisdictions:
+        b = _bbox(rings)
+        if b[2] <= b[0] or b[3] <= b[1]:
+            continue
+        je = _edges(rings, b)
+        me = [(g, _edges(r, b)) for g, r in mi.near(b)]
+        we = [_edges(r, b) for _, r in wi.near(b)]
+        land, by = 0.0, {}
+        for k in range(rows):
+            y = b[1] + (b[3] - b[1]) * (k + 0.5) / rows
+            seg = _row(je, y, b[0], b[2])
+            if not seg:
+                continue
+            for w in we:
+                if seg:
+                    seg = _cut(seg, _row(w, y, b[0], b[2]))
+            if not seg:
+                continue
+            land += sum(e - s for s, e in seg)
+            for g, e in me:
+                v = _overlap(seg, _row(e, y, b[0], b[2]))
+                if v:
+                    by[g] = by.get(g, 0.0) + v
+        if land:
+            out[key] = {g: v / land for g, v in by.items()}
+    return out

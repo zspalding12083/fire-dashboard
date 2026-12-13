@@ -722,10 +722,16 @@ async function viewState(st, qy) {
 }
 
 // Department table shared by the county and town views
+// how a department is tied to a town page: its headquarters, part of its own jurisdiction, or a station
+const hereText = (r) => r.based_here ? 'Based here' : r.covers != null ? `Covers ${Math.max(4, Math.round(r.covers * 100))}%` : 'Station here';
+const hereTip = (r) => r.based_here ? 'Its headquarters is here'
+  : r.covers != null ? `${(r.covers * 100).toFixed(1)}% of this department's own jurisdiction (land only, from its NERIS boundary) is here`
+  : 'Station here: ' + (r.stations_here || []).join('; ');
+const hereRank = (r) => r.based_here ? 0 : r.covers != null ? 2 - r.covers : 3;
 function deptTable(host, depts, meta, { showCounty = false, showBased = false } = {}) {
   sortTable(host, [
     { k: 'department', label: 'Department', wrap: true, render: (r) => link('#/dept/' + r.neris_id, r.department) },
-    ...(showBased ? [{ k: 'based', label: 'Here', render: (r) => { if (r.based_here) return 'Based here'; const e = document.createElement('span'); e.textContent = 'Station here'; e.title = (r.stations_here || []).join('; '); e.style.textDecoration = 'underline dotted'; return e; } }] : []),
+    ...(showBased ? [{ k: 'based', label: 'Here', render: (r) => { if (r.based_here) return 'Based here'; const e = document.createElement('span'); e.textContent = hereText(r); e.title = hereTip(r); e.style.textDecoration = 'underline dotted'; return e; } }] : []),
     ...(showCounty ? [{ k: 'county', label: 'County', opt: true }] : []),
     ...(meta.state === 'NY' ? [{ k: 'nys_fdid', label: 'NYS FDID', opt: true }] : []),
     { k: 'type', label: 'Type', opt: true },
@@ -738,7 +744,7 @@ function deptTable(host, depts, meta, { showCounty = false, showBased = false } 
     { k: 'months_reported', label: 'Months reported', num: true },
     { k: 'last_call', label: 'Last incident' },
     { k: 'status', label: 'Status', render: (r) => swatch(statusColor(r.status), r.status) },
-  ], depts.map((d) => ({ ...d, based: d.based_here ? 0 : 1 })), { sortKey: 'incidents' });
+  ], depts.map((d) => ({ ...d, based: hereRank(d) })), { sortKey: 'incidents' });
 }
 
 async function viewCounty(fips, qy) {
@@ -819,13 +825,13 @@ async function viewTown(st, town, geoid, qy) {
   const based = depts.filter((d) => d.based_here), inc = depts.reduce((a, d) => a + d.incidents, 0);
   const incBased = based.reduce((a, d) => a + d.incidents, 0);
   const where = geoid
-    ? `<p class="fd-card-sub">Departments are placed in ${esc(town)} by their location on the NERIS map, inside the Census Bureau's boundary for ${esc(town)}. A department that covers part of ${esc(town)} from a station outside it isn't counted.</p>
+    ? `<p class="fd-card-sub">A department is <b>based here</b> when its headquarters on the NERIS map is inside the Census Bureau's boundary for ${esc(town)}. One based elsewhere is listed when at least 4% of the land in its own NERIS jurisdiction is in ${esc(town)} (rivers and lakes don't count), or, for a department that hasn't drawn a jurisdiction, when it has a station here. Only the departments based here count toward the history below.</p>
        ${data.places && data.places.length ? `<p>Addresses here: ${data.places.map((p) => `<a href="#/town/${st}/${encodeURIComponent(titleCase(p))}">${esc(titleCase(p))}</a>`).join(', ')}</p>` : ''}`
     : `<p class="fd-card-sub">This page goes by the town departments and stations give in their NERIS address. A hamlet or village address belongs to a larger town or city${data.part_of && data.part_of.length ? '' : ', but none could be placed for this one'}.</p>
        ${data.part_of && data.part_of.length ? `<p>Part of ${data.part_of.map((m) => `<a href="#/muni/${m.geoid}">${esc(m.label)}</a>`).join(', ')}</p>` : ''}`;
   const counties = [...new Set(depts.map((d) => d.county).filter(Boolean))];
   V.innerHTML = header(meta, `Fire departments — ${town}, ${st}`,
-    `${based.length ? `<b>${fmt(based.length)}</b> department${based.length === 1 ? ' is' : 's are'} based in ${esc(town)}` : `No department lists ${esc(town)} as its home`}${depts.length > based.length ? `, and <b>${fmt(depts.length - based.length)}</b> more ${depts.length - based.length === 1 ? 'has a station' : 'have stations'} here` : ''}. Together they reported <b>${fmt(inc)}</b> incidents to NERIS in ${meta.year}.`) +
+    `${based.length ? `<b>${fmt(based.length)}</b> department${based.length === 1 ? ' is' : 's are'} based in ${esc(town)}` : `No department lists ${esc(town)} as its home`}${depts.length > based.length ? `, and <b>${fmt(depts.length - based.length)}</b> more ${geoid ? (depts.length - based.length === 1 ? 'covers part of it' : 'cover part of it') : (depts.length - based.length === 1 ? 'has a station here' : 'have stations here')}` : ''}. Together they reported <b>${fmt(inc)}</b> incidents to NERIS in ${meta.year}.`) +
     `<div class="fd-grid2">${card('chart-depts', 'Incidents by department', `Reported to NERIS in ${meta.year}; click a department for details`, statusLegend(meta.reporting_threshold))}
       <section class="fd-card"><h2 class="fd-card-h">Where this is</h2>${where}
         <p>${counties.map((c) => { const d = depts.find((x) => x.county === c); return `<a href="#/county/${d.fips}">${esc(c)}</a>`; }).join(', ')}</p></section></div>
@@ -839,7 +845,7 @@ async function viewTown(st, town, geoid, qy) {
   const order = [...depts].sort((a, b) => b.incidents - a.incidents);
   redraw = () => {
     hbars($('#chart-depts'), order.map((d) => ({ label: d.short, v: d.incidents, color: statusColor(d.status), href: '#/dept/' + d.neris_id,
-      tip: [d.department, d.based_here ? 'Based here' : 'Station here: ' + (d.stations_here || []).join('; '), fmt(d.incidents) + ' incidents'] })), `Bar chart of incidents for departments in ${town}`, 18);
+      tip: [d.department, hereTip(d), fmt(d.incidents) + ' incidents'] })), `Bar chart of incidents for departments in ${town}`, 18);
     if (HY) HY.draw();
   };
   const HY = H ? historyYears({ H, scope: geoid ? { path: 'muni/' + geoid } : { path: 'town/' + st, name: town }, nerisYear: meta.year, nerisTotal: incBased, initial: qy }) : null;

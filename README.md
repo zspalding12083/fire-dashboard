@@ -10,7 +10,7 @@ It started as a dashboard for Ulster County, New York, and works for any state. 
 
 - **State overview:** incidents so far this year by month and category, departments reporting, staffing, counties, the busiest departments, and how the state compares with the others.
 - **County:** every department with its incidents, reporting coverage month by month (gaps are easy to spot), call categories and history.
-- **Towns:** municipalities from Census boundaries (for example the Town of Esopus with its hamlets Port Ewen, Connelly and Rifton), plus the place names departments use in their addresses.
+- **Towns:** municipalities from Census boundaries (for example the Town of Esopus with its hamlets Port Ewen, Connelly and Rifton), plus the place names departments use in their addresses. A town lists the departments based in it, and those based elsewhere with at least 4% of their own NERIS jurisdiction there, measured on land only (Census rivers and lakes are left out).
 - **Department:** calls month by month (click a month to filter the page), call types, a day-by-hour heatmap, location types, actions taken, call length, mutual aid given and received, other agencies, fire damage and smoke alarms, the last 100 calls, stations and units, and NFIRS history by year and month.
 - **History, 1980–2025:** yearly totals from NFIRS on every state, county, town and department page, shown next to the current year from NERIS. Click any year to see it month by month, with its most common incident types.
 - **Search** for departments, towns and counties (press `/`). **Settings** pick the state and a start page, saved per browser.
@@ -30,11 +30,11 @@ All the sources are public and free, and none of them needs an API key.
 
 | Source | Used for | Updated |
 |---|---|---|
-| [NERIS](https://www.usfa.fema.gov/nfirs/neris/) Public Fire Departments (ArcGIS FeatureServer) | Departments, stations, units, staffing, locations | Nightly |
+| [NERIS](https://www.usfa.fema.gov/nfirs/neris/) Public Fire Departments (ArcGIS FeatureServer) | Departments, stations, units, staffing, locations, jurisdiction boundaries | Nightly |
 | NERIS Public Incident Basics (ArcGIS FeatureServer) | Incidents from 2026 on: type, time, duration, units, aid, location use, actions | Nightly, about 60 days behind |
 | [NFIRS Public Data Release](https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data) (FEMA / USFA) | History, 1980–2025 | Yearly; NFIRS ended in January 2026 |
 | [NYS DHSES fire department directory](https://data.ny.gov/Public-Safety/Fire-Department-Directory-for-New-York-State/qfsu-zcpv) | New York FDIDs, used to match NERIS departments to NFIRS | Yearly |
-| [Census TIGERweb](https://tigerweb.geo.census.gov/) | County names and town/city boundaries | Yearly |
+| [Census TIGERweb](https://tigerweb.geo.census.gov/) | County names, town/city boundaries, and rivers and lakes (to measure jurisdictions on land only) | Yearly |
 
 **Read the numbers as floors, not totals.** Reporting to both systems is voluntary in many places, and what each state passed on changed over the years. For example, New York's NFIRS data has only fires in the 1980s and 1990s, mostly fires and hazards until 2013, and every call type including EMS from 2014. Some departments haven't reported to NERIS at all yet. The pages call this out wherever it matters: a category a state didn't report in a given year reads "not reported" rather than 0.
 
