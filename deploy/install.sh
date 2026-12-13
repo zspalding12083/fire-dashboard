@@ -54,5 +54,5 @@ pin=$(openssl x509 -in /etc/firedash/tls/cert.pem -pubkey -noout | openssl pkey 
 echo "WordPress plugin settings: port 9481, certificate pin sha256//$pin"
 echo "  key: sudo cat /etc/firedash/api_key"
 echo "NFIRS zips: copy them into /srv/firedash/nfirs (read at the nightly refresh)"
-echo "FCC licenses: copy l_LMpriv.zip into /srv/firedash/fcc (weekly file; read at the nightly refresh)"
+echo "FCC licenses: downloaded every 6 months by the nightly refresh (or copy a newer l_LMpriv.zip into /srv/firedash/fcc)"
 command -v unzip >/dev/null || echo "WARNING: install unzip (apt install unzip): the 2020+ NFIRS files need it"
