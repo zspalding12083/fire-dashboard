@@ -342,7 +342,10 @@ def muni(db, geoid):
         h = hamlets.setdefault(r["gaz_id"], {"name": r["name"], "departments": []})
         if r["neris_id"]:
             h["departments"].append({"neris_id": r["neris_id"], "short": short_name(r["dname"])})
-    out = _place(db, v, st, meta, ids, via_station) or {"meta": meta, "departments": [], "history": None}
+    # how much of this town's land each department's district covers
+    town_shares = {r["neris_id"]: r["town_share"] for r in v.q(
+        "SELECT neris_id, town_share FROM dept_muni WHERE muni=? AND town_share IS NOT NULL", geoid)}
+    out = _place(db, v, st, meta, ids, via_station, town_shares) or {"meta": meta, "departments": [], "history": None}
     # the post office names its departments give in their mailing address, and who uses each
     mail = {}
     for r in v.q("SELECT trim(city) city, name FROM departments WHERE muni=? AND city IS NOT NULL ORDER BY 1, 2", geoid):
@@ -378,7 +381,7 @@ def _stations_here(v, where, args, skip_bounded=False):
     return out
 
 
-def _place(db, v, st, meta, ids, via_station):
+def _place(db, v, st, meta, ids, via_station, town_shares=None):
     allids = sorted(ids | set(via_station))
     if not allids:
         return None
@@ -392,6 +395,8 @@ def _place(db, v, st, meta, ids, via_station):
             o = via_station.get(d["neris_id"]) or {}
             if "share" in o:
                 d["covers"] = o["share"]       # share of its jurisdiction's land that is here
+            if town_shares and d["neris_id"] in town_shares:
+                d["town_share"] = town_shares[d["neris_id"]]   # share of this town's land its district covers
             if not d["based_here"] and "stations" in o:
                 d["stations_here"] = o["stations"]
     # NFIRS history of the departments based here (one with only a station here would add all its calls)
@@ -556,7 +561,7 @@ def _coverage(v, d):
     """Where a department is: its headquarters town, and the towns its own NERIS jurisdiction covers
     (share of the jurisdiction's land in each, rivers and lakes left out; slivers under 1% dropped)."""
     hq = v.q("SELECT geoid, label FROM municipalities WHERE geoid=?", d["muni"]) if d.get("muni") else []
-    towns = v.q("""SELECT m.geoid, m.label, j.share FROM dept_muni j JOIN municipalities m ON m.geoid = j.muni
+    towns = v.q("""SELECT m.geoid, m.label, j.share, j.town_share FROM dept_muni j JOIN municipalities m ON m.geoid = j.muni
                    WHERE j.neris_id=? AND j.share >= 0.01 ORDER BY j.share DESC""", d["neris_id"])
     places = v.q("""SELECT p.name, p.muni, m.label town FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
                     LEFT JOIN municipalities m ON m.geoid = p.muni WHERE x.neris_id=? ORDER BY p.name""", d["neris_id"])

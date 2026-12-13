@@ -137,9 +137,10 @@ CREATE TABLE IF NOT EXISTS nfirs_year (
 );
 CREATE INDEX IF NOT EXISTS nfirs_year_fd ON nfirs_year(state, fdid);
 CREATE INDEX IF NOT EXISTS nfirs_year_sy ON nfirs_year(state, year);
--- share of each department's NERIS jurisdiction (land only) that lies in each municipality
+-- share of each department's NERIS jurisdiction (land only) that lies in each municipality, and
+-- town_share: the share of the municipality's land that the jurisdiction covers
 CREATE TABLE IF NOT EXISTS dept_muni (
-  neris_id TEXT, muni TEXT, share REAL, PRIMARY KEY (neris_id, muni)
+  neris_id TEXT, muni TEXT, share REAL, town_share REAL, PRIMARY KEY (neris_id, muni)
 );
 CREATE INDEX IF NOT EXISTS dept_muni_muni ON dept_muni(muni);
 -- named hamlets and villages (USGS GNIS), the municipality each is in, and the departments whose
@@ -204,6 +205,8 @@ def connect(path):
             if have and col not in have:
                 db.execute(f"ALTER TABLE {t} ADD COLUMN {col} {typ}")
     db.executescript(SCHEMA)
+    if "town_share" not in {r[1] for r in db.execute("PRAGMA table_info(dept_muni)")}:
+        db.execute("ALTER TABLE dept_muni ADD COLUMN town_share REAL")
     db.execute("CREATE INDEX IF NOT EXISTS departments_muni ON departments(muni)")
     db.execute("CREATE INDEX IF NOT EXISTS stations_muni ON stations(muni)")
     if (db.execute("SELECT 1 FROM nfirs_month LIMIT 1").fetchone()
@@ -370,7 +373,7 @@ def fetch_small(state, log):
 
 
 def coverage(state, prefix, munis, places, log):
-    """([(neris_id, muni, share)], [(gaz_id, neris_id)]): how much of each department's own jurisdiction
+    """([(neris_id, muni, share, town_share)], [(gaz_id, neris_id)]): how much of each department's own jurisdiction
     boundary (land only, rivers and lakes left out) lies in each municipality, and which named places
     each boundary contains. None, None if the boundaries can't be had: the previous ones are kept
     then, as this is an extra."""
@@ -384,12 +387,20 @@ def coverage(state, prefix, munis, places, log):
         log(f"  {len(juris)} boundaries; fetching water areas ...")
         water = sources.water((min(xs), min(ys), max(xs), max(ys)))
         log(f"  {len(water)} water areas; measuring ...")
-        shares = geo.land_shares(juris, [(a["GEOID"], r) for a, r in munis], water)
+        mp = [(a["GEOID"], r) for a, r in munis]
+        areas = geo.land_areas(juris, mp, water)
+        town_land = {g: land for g, (land, _) in geo.land_areas(mp, [], water).items()}
         inside = geo.containing(juris, [(p["gaz_id"], p["lon"], p["lat"]) for p in places]) if places else None
     except Exception as e:   # noqa: BLE001 - towns fall back to station locations
         log(f"  jurisdiction boundaries skipped: {e}")
         return None, None
-    return [(k, g, round(v, 4)) for k, d in shares.items() for g, v in d.items() if v >= 0.005], inside
+    rows = []
+    for k, (land, by) in areas.items():
+        for g, v in by.items():
+            if v / land >= 0.005:
+                t = town_land.get(g)
+                rows.append((k, g, round(v / land, 4), round(min(v / t, 1.0), 4) if t else None))
+    return rows, inside
 
 
 def stage_incidents(db, state, tz_of, default_tz, log):
@@ -476,7 +487,7 @@ def write_state(db, state, raw):
             db.executemany("INSERT OR REPLACE INTO place_dept VALUES (?,?)", raw["place_dept"])
         if raw.get("coverage") is not None:
             db.execute("DELETE FROM dept_muni WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
-            db.executemany("INSERT OR REPLACE INTO dept_muni VALUES (?,?,?)", raw["coverage"])
+            db.executemany("INSERT OR REPLACE INTO dept_muni (neris_id, muni, share, town_share) VALUES (?,?,?,?)", raw["coverage"])
         # a department without a usable location goes where most of its stations are
         db.execute("""UPDATE departments SET muni = (
                           SELECT s.muni FROM stations s WHERE s.department_neris_id = departments.neris_id

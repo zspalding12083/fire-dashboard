@@ -5,6 +5,9 @@ box check first. A state has at most a few thousand subdivisions and a few thous
 which takes well under a second.
 """
 
+import math
+
+
 # Census LSAD names for county subdivisions that read better as "Town of X" than as "X town"
 _KINDS = ("town", "city", "township", "borough", "village", "plantation", "charter township")
 
@@ -160,22 +163,23 @@ def _overlap(a, b):
     return total
 
 
-def land_shares(jurisdictions, munis, water, rows=150):
-    """{jurisdiction key: {municipality geoid: share of the jurisdiction's land}}.
-    jurisdictions, munis: (key, rings); water: rings."""
+def land_areas(polygons, munis, water, rows=150):
+    """{polygon key: (land km², {municipality geoid: land km² inside it})}, rivers and lakes left out.
+    polygons, munis: (key, rings); water: rings. munis may be empty to measure land alone."""
     mi = _Index(munis)
     wi = _Index([(None, r) for r in water])
     out = {}
-    for key, rings in jurisdictions:
+    for key, rings in polygons:
         b = _bbox(rings)
         if b[2] <= b[0] or b[3] <= b[1]:
             continue
         je = _edges(rings, b)
-        me = [(g, _edges(r, b)) for g, r in mi.near(b)]
+        me = [(g, _edges(r, b)) for g, r in mi.near(b)] if munis else []
         we = [_edges(r, b) for _, r in wi.near(b)]
+        h = (b[3] - b[1]) / rows
         land, by = 0.0, {}
         for k in range(rows):
-            y = b[1] + (b[3] - b[1]) * (k + 0.5) / rows
+            y = b[1] + h * (k + 0.5)
             seg = _row(je, y, b[0], b[2])
             if not seg:
                 continue
@@ -184,14 +188,20 @@ def land_shares(jurisdictions, munis, water, rows=150):
                     seg = _cut(seg, _row(w, y, b[0], b[2]))
             if not seg:
                 continue
-            land += sum(e - s for s, e in seg)
+            km2 = 111.32 * math.cos(math.radians(y)) * 110.574 * h   # km² per degree of longitude in this row
+            land += sum(e - s for s, e in seg) * km2
             for g, e in me:
                 v = _overlap(seg, _row(e, y, b[0], b[2]))
                 if v:
-                    by[g] = by.get(g, 0.0) + v
+                    by[g] = by.get(g, 0.0) + v * km2
         if land:
-            out[key] = {g: v / land for g, v in by.items()}
+            out[key] = (land, by)
     return out
+
+
+def land_shares(jurisdictions, munis, water, rows=150):
+    """{jurisdiction key: {municipality geoid: share of the jurisdiction's land}}."""
+    return {k: {g: v / land for g, v in by.items()} for k, (land, by) in land_areas(jurisdictions, munis, water, rows).items()}
 
 
 def containing(polygons, points):

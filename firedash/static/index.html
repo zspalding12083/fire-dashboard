@@ -500,11 +500,10 @@ const hamletPhrase = (name, townLabel) => sameAsTown(name, townLabel) ? `the ham
 function coverageLine(c) {
   const t = c ? c.towns.filter((x) => x.share >= c.min_share) : [];
   if (!t.length) return '';
-  const pc = (x) => x.share >= 0.995 ? 'all' : Math.round(x.share * 100) + '%';
-  if (t.length === 1 && c.hq && t[0].geoid === c.hq.geoid) return t[0].share < 0.995 ? ` ${pc(t[0])} of its district is there.` : '';
-  if (t.length === 1) return ` Its district is in <a href="#/muni/${t[0].geoid}">${esc(t[0].label)}</a>${t[0].share < 0.995 ? ` (${pc(t[0])})` : ''}.`;
-  const items = t.map((x) => `<a href="#/muni/${x.geoid}">${esc(x.label)}</a> (${pc(x)})`);
-  return ` Its district covers ${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}.`;
+  const item = (x) => x.town_share != null ? `${x.town_share >= 0.995 ? 'all' : pctText(x.town_share)} of <a href="#/muni/${x.geoid}">${esc(x.label)}</a>`
+    : `part of <a href="#/muni/${x.geoid}">${esc(x.label)}</a>`;
+  const items = t.map(item);
+  return ` Its district covers ${items.length === 1 ? items[0] : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]}.`;
 }
 const placesLine = (c) => {
   if (!c || !c.places || !c.places.length) return '';
@@ -512,15 +511,18 @@ const placesLine = (c) => {
   return ` It includes ${n.length === 1 ? n[0] : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]}.`;
 };
 // the department profile's "Based in" and "District covers" rows
+// a share as a whole percent, keeping slivers visible
+const pctText = (x) => { const p = x * 100; return p >= 99.5 ? '100%' : p < 1 ? '<1%' : Math.round(p) + '%'; };
 function coverageRows(c) {
   if (!c) return '';
   const town = (t) => `<a href="#/muni/${t.geoid}">${esc(t.label)}</a>`;
   const rows = c.towns.map((t) => {
-    const pc = t.share * 100, small = t.share < c.min_share;
-    return `<div${small ? ' class="fd-muted" title="Under 4%, so this department isn\'t listed on that town\'s page"' : ''}>${town(t)} ${pc >= 99.5 ? '100' : pc < 1 ? '<1' : Math.round(pc)}%</div>`;
+    const small = t.share < c.min_share;
+    const of = t.town_share != null ? `<b>${pctText(t.town_share)}</b> of ${town(t)}` : town(t);
+    return `<div${small ? ' class="fd-muted" title="Under 4% of its district, so this department isn\'t listed on that town\'s page"' : ''}>${of} <span class="fd-muted">(${pctText(t.share)} of its district)</span></div>`;
   }).join('');
   return `${c.hq ? `<dt>Based in</dt><dd>${town(c.hq)}</dd>` : ''}
-    <dt>District covers</dt><dd>${rows || '<span class="fd-muted">No jurisdiction boundary in NERIS</span>'}${rows ? '<div class="fd-muted" style="font-size:12px">Share of the land in its NERIS jurisdiction (rivers and lakes left out)</div>' : ''}</dd>
+    <dt>District covers</dt><dd>${rows || '<span class="fd-muted">No jurisdiction boundary in NERIS</span>'}${rows ? '<div class="fd-muted" style="font-size:12px">How much of each town\'s land its NERIS jurisdiction covers, and how much of the jurisdiction is in that town (rivers and lakes left out)</div>' : ''}</dd>
     ${c.places && c.places.length ? `<dt>Places in its district</dt><dd>${c.places.map((p) => esc(hamletLabel(p.name, p.town))).join(', ')}<div class="fd-muted" style="font-size:12px">Named hamlets and villages (USGS place names) inside its NERIS jurisdiction</div></dd>` : ''}`;
 }
 const historyNote = `NFIRS (the National Fire Incident Reporting System) was the national system until NERIS replaced it in January 2026. Its categories differ from NERIS's, so the ${'2026'} bar is shown in gray as a single total. Reporting to NFIRS was voluntary in many places, and what a state passed on changed over the years: some sent only fires, or fires and hazards, in early years (New York sent EMS calls only from 2014), and the 1980s–1990s releases (NFIRS 4.1) hold fires only. So a low year, or a missing category, can mean missing reports rather than fewer calls. A department's own call log is often higher than its NFIRS count: NFIRS holds only the reports that reached FEMA, and whole months are sometimes missing. Response time is alarm to first arrival, where both were recorded.`;
@@ -781,15 +783,21 @@ async function viewState(st, qy) {
 
 // Department table shared by the county and town views
 // how a department is tied to a town page: its headquarters, part of its own jurisdiction, or a station
-const hereText = (r) => r.based_here ? 'Based here' : r.covers != null ? `Covers ${Math.max(4, Math.round(r.covers * 100))}%` : 'Station here';
-const hereTip = (r) => r.based_here ? 'Its headquarters is here'
-  : r.covers != null ? `${(r.covers * 100).toFixed(1)}% of this department's own jurisdiction (land only, from its NERIS boundary) is here`
-  : 'Station here: ' + (r.stations_here || []).join('; ');
+const hereText = (r) => {
+  const of = r.town_share != null ? ` · ${pctText(r.town_share)} of town` : '';
+  return r.based_here ? 'Based here' + of : r.covers != null ? (r.town_share != null ? `Covers ${pctText(r.town_share)} of town` : 'Covers part') : 'Station here';
+};
+const hereTip = (r) => {
+  const ts = r.town_share != null ? `Its NERIS jurisdiction covers ${(r.town_share * 100).toFixed(1)}% of this town's land` : '';
+  if (r.based_here) return 'Its headquarters is here' + (ts ? '. ' + ts : '');
+  if (r.covers != null) return [ts, `${(r.covers * 100).toFixed(1)}% of its jurisdiction is in this town`].filter(Boolean).join('; ') + ' (land only, rivers and lakes left out)';
+  return 'Station here: ' + (r.stations_here || []).join('; ');
+};
 const hereRank = (r) => r.based_here ? 0 : r.covers != null ? 2 - r.covers : 3;
 function deptTable(host, depts, meta, { showCounty = false, showBased = false } = {}) {
   sortTable(host, [
     { k: 'department', label: 'Department', wrap: true, render: (r) => link('#/dept/' + r.neris_id, r.department) },
-    ...(showBased ? [{ k: 'based', label: 'Here', render: (r) => { if (r.based_here) return 'Based here'; const e = document.createElement('span'); e.textContent = hereText(r); e.title = hereTip(r); e.style.textDecoration = 'underline dotted'; return e; } }] : []),
+    ...(showBased ? [{ k: 'based', label: 'Here', render: (r) => { if (r.based_here && r.town_share == null) return 'Based here'; const e = document.createElement('span'); e.textContent = hereText(r); e.title = hereTip(r); e.style.textDecoration = 'underline dotted'; return e; } }] : []),
     ...(showCounty ? [{ k: 'county', label: 'County', opt: true }] : []),
     ...(meta.state === 'NY' ? [{ k: 'nys_fdid', label: 'NYS FDID', opt: true }] : []),
     { k: 'type', label: 'Type', opt: true },
@@ -883,7 +891,7 @@ async function viewTown(st, town, geoid, qy) {
   const based = depts.filter((d) => d.based_here), inc = depts.reduce((a, d) => a + d.incidents, 0);
   const incBased = based.reduce((a, d) => a + d.incidents, 0);
   const where = geoid
-    ? `<p class="fd-card-sub">A department is <b>based here</b> when its headquarters on the NERIS map is inside the Census Bureau's boundary for ${esc(town)}. One based elsewhere is listed when at least 4% of the land in its own NERIS jurisdiction is in ${esc(town)} (rivers and lakes don't count), or, for a department that hasn't drawn a jurisdiction, when it has a station here. Only the departments based here count toward the history below.</p>
+    ? `<p class="fd-card-sub">A department is <b>based here</b> when its headquarters on the NERIS map is inside the Census Bureau's boundary for ${esc(town)}. One based elsewhere is listed when at least 4% of the land in its own NERIS jurisdiction is in ${esc(town)} (rivers and lakes don't count), or, for a department that hasn't drawn a jurisdiction, when it has a station here. The “of town” figures are how much of this town’s land each department’s jurisdiction covers. Only the departments based here count toward the history below.</p>
        ${data.hamlets && data.hamlets.length ? `<p style="margin-bottom:0"><b>Hamlets and villages</b> <span class="fd-muted">and the department whose district each is in</span></p>
        <ul class="fd-hamlets">${data.hamlets.map((h) => `<li>${esc(hamletLabel(h.name, town))}${h.departments.length ? ' — ' + h.departments.map((x) => `<a href="#/dept/${x.neris_id}">${esc(x.short)}</a>`).join(', ') : ' <span class="fd-muted">— no district drawn</span>'}</li>`).join('')}</ul>` : ''}
        ${data.places && data.places.length ? `<p class="fd-card-sub" style="margin-top:10px">Mailing addresses of the departments based here: ${data.places.map(([p, who]) => {
