@@ -75,7 +75,9 @@ up **Services → Dynamic DNS** and use that host name in the plugin instead.
 
 ## 5. Install the WordPress plugin
 
-1. Zip the `wordpress/firedash-embed` folder from this repository (the zip should contain the
+1. Download `firedash-embed-1.0.0.zip` from the
+   [plugin release](https://github.com/zspalding12083/fire-dashboard/releases/tag/plugin-v1.0.0)
+   (or zip the `wordpress/firedash-embed` folder yourself; the zip should contain the
    `firedash-embed` folder).
 2. In WordPress: **Plugins → Add New → Upload Plugin**, choose the zip, then **Activate**.
 3. **Settings → Fire dashboard**:
