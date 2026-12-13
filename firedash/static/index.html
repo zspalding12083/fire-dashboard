@@ -907,13 +907,18 @@ async function viewTown(st, town, geoid, qy) {
   const counties = [...new Set(depts.map((d) => d.county).filter(Boolean))];
   V.innerHTML = header(meta, `Fire departments — ${town}, ${st}`,
     `${based.length ? `<b>${fmt(based.length)}</b> department${based.length === 1 ? ' is' : 's are'} based in ${esc(town)}` : `No department lists ${esc(town)} as its home`}${depts.length > based.length ? `, and <b>${fmt(depts.length - based.length)}</b> more ${geoid ? (depts.length - based.length === 1 ? 'covers part of it' : 'cover part of it') : (depts.length - based.length === 1 ? 'has a station here' : 'have stations here')}` : ''}. Together they reported <b>${fmt(inc)}</b> incidents to NERIS in ${meta.year}.`) +
-    `<div class="fd-grid2">${card('chart-depts', 'Incidents by department', `Reported to NERIS in ${meta.year}; click a department for details`, statusLegend(meta.reporting_threshold))}
+    `${H ? `<div class="fd-yearbar"><label>Year <select id="town-year" aria-label="Year to show">
+        <option value="${meta.year}">${meta.year} so far (NERIS)</option>
+        ${[...H.years].reverse().map((y) => `<option value="${y.year}">${y.year} (NFIRS)</option>`).join('')}</select></label>
+        <span class="fd-muted" style="font-size:13px">Past years count the departments based here</span></div>
+      <div id="hy-top"></div>` : ''}
+    <div class="fd-grid2"><div id="neris-now">${card('chart-depts', 'Incidents by department', `Reported to NERIS in ${meta.year}; click a department for details`, statusLegend(meta.reporting_threshold))}</div>
       <section class="fd-card"><h2 class="fd-card-h">Where this is</h2>${where}
         <p>${counties.map((c) => { const d = depts.find((x) => x.county === c); return `<a href="#/county/${d.fips}">${esc(c)}</a>`; }).join(', ')}</p></section></div>
     ${H ? `<div class="fd-grid2">
       ${card('chart-hist', 'Incidents by year', `${H.years[0].year}–${H.years[H.years.length - 1].year} from NFIRS, then ${meta.year} so far from NERIS`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor))}
       <section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">NFIRS incidents from the ${fmt(H.matched)} department${H.matched === 1 ? '' : 's'} based here and matched to NFIRS; click a year to see it by month</p><div id="tbl-hist" class="fd-scroll"></div></section>
-    </div>${yearPanel()}` : ''}
+    </div><div id="hy-home">${yearPanel()}</div>` : ''}
     <section class="fd-card"><h2 class="fd-card-h">Departments in ${esc(town)}</h2><p class="fd-card-sub">Click a column to sort, or a name for details.</p><div id="tbl"></div></section>
     ${H ? `<details class="fd-details"><summary>About this data</summary><p>${historyNote}</p></details>` : ''}`;
   wireHome();
@@ -923,7 +928,15 @@ async function viewTown(st, town, geoid, qy) {
       tip: [d.department, hereTip(d), fmt(d.incidents) + ' incidents'] })), `Bar chart of incidents for departments in ${town}`, 18);
     if (HY) HY.draw();
   };
-  const HY = H ? historyYears({ H, scope: geoid ? { path: 'muni/' + geoid } : { path: 'town/' + st, name: town }, nerisYear: meta.year, nerisTotal: incBased, initial: qy }) : null;
+  const showYear = (y) => {   // a past year goes to the top and replaces this year's chart
+    const c = $('#hy-card');
+    if (c) (y ? $('#hy-top') : $('#hy-home')).append(c);
+    $('#neris-now').hidden = !!y;
+    const sel = $('#town-year');
+    if (sel) sel.value = y || String(meta.year);
+  };
+  const HY = H ? historyYears({ H, scope: geoid ? { path: 'muni/' + geoid } : { path: 'town/' + st, name: town }, nerisYear: meta.year, nerisTotal: incBased, initial: qy, onChange: showYear, closeHint: `Pick ${meta.year} in the Year menu to go back.` }) : null;
+  if (HY) $('#town-year').addEventListener('change', (ev) => { HY.set(ev.target.value); window.scrollTo(0, 0); });
   redraw();
   deptTable($('#tbl'), depts, meta, { showCounty: counties.length > 1, showBased: depts.length > based.length });
 }
