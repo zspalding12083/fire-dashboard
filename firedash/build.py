@@ -334,10 +334,19 @@ def muni(db, geoid):
     for d, names in _stations_here(v, "s.muni=?", (geoid,), skip_bounded=True).items():
         others.setdefault(d, {"stations": names})
     via_station = others
+    # named hamlets and villages in this town, with the departments whose district holds each
+    hamlets = {}
+    for r in v.q("""SELECT p.gaz_id, p.name, d.neris_id, d.name dname FROM places p
+                    LEFT JOIN place_dept x ON x.gaz_id = p.gaz_id LEFT JOIN departments d ON d.neris_id = x.neris_id
+                    WHERE p.muni=? ORDER BY p.name, d.name""", geoid):
+        h = hamlets.setdefault(r["gaz_id"], {"name": r["name"], "departments": []})
+        if r["neris_id"]:
+            h["departments"].append({"neris_id": r["neris_id"], "short": short_name(r["dname"])})
     out = _place(db, v, st, meta, ids, via_station) or {"meta": meta, "departments": [], "history": None}
     # the place names (hamlets, villages, post offices) its departments give as their address
     out["places"] = [r["city"] for r in v.q(
         "SELECT DISTINCT trim(city) city FROM departments WHERE muni=? AND city IS NOT NULL ORDER BY 1", geoid)]
+    out["hamlets"] = list(hamlets.values())
     return out
 
 
@@ -417,7 +426,18 @@ def search(db, st):
             "SELECT m.geoid, m.label, m.county, count(d.neris_id) n FROM municipalities m "
             "JOIN departments d ON d.muni=m.geoid WHERE m.state=? GROUP BY 1 ORDER BY 2", st)],
         "counties": [[sf + f, n] for f, n in sorted(store.COUNTIES.get(sf, {}).items(), key=lambda x: x[1])],
+        # named hamlets and villages: [name, municipality geoid, municipality label, covering departments]
+        "hamlets": _hamlet_index(v, st),
     }
+
+
+def _hamlet_index(v, st):
+    rows = v.q("""SELECT p.gaz_id, p.name, p.muni, m.label, group_concat(d.name, '|') depts
+                  FROM places p JOIN municipalities m ON m.geoid = p.muni
+                  LEFT JOIN place_dept x ON x.gaz_id = p.gaz_id LEFT JOIN departments d ON d.neris_id = x.neris_id
+                  WHERE p.state=? GROUP BY p.gaz_id ORDER BY p.name""", st)
+    return [[r["name"], r["muni"], r["label"], ", ".join(sorted({short_name(n) for n in (r["depts"] or "").split("|") if n}))]
+            for r in rows]
 
 
 def states_list(db, nfirs_files=()):
@@ -528,6 +548,17 @@ def dept_history(db, st, fdid):
     return h
 
 
+def _coverage(v, d):
+    """Where a department is: its headquarters town, and the towns its own NERIS jurisdiction covers
+    (share of the jurisdiction's land in each, rivers and lakes left out; slivers under 1% dropped)."""
+    hq = v.q("SELECT geoid, label FROM municipalities WHERE geoid=?", d["muni"]) if d.get("muni") else []
+    towns = v.q("""SELECT m.geoid, m.label, j.share FROM dept_muni j JOIN municipalities m ON m.geoid = j.muni
+                   WHERE j.neris_id=? AND j.share >= 0.01 ORDER BY j.share DESC""", d["neris_id"])
+    places = v.q("""SELECT p.name, p.muni FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
+                    WHERE x.neris_id=? ORDER BY p.name""", d["neris_id"])
+    return {"hq": hq[0] if hq else None, "towns": towns, "min_share": COVER_MIN, "places": places}
+
+
 def department(db, neris_id, month=None):
     st = store.BY_FIPS.get(neris_id[2:4])
     if not st:
@@ -540,7 +571,7 @@ def department(db, neris_id, month=None):
     meta = v.meta()
     history = dept_history(db, st, d["nfirs_fdid"]) if d["nfirs_fdid"] else None
     if "year" not in meta or not v.has_incidents():
-        return {"meta": meta, "department": d, "history": history}
+        return {"meta": meta, "department": d, "history": history, "coverage": _coverage(v, d)}
     tbl = inc_table(st)
     year = str(meta["year"])
     if month and not re.fullmatch(r"\d{4}-\d{2}", month):
@@ -653,4 +684,4 @@ def department(db, neris_id, month=None):
         } for r in sorted(rows, key=lambda r: r["call_local"], reverse=True)[:100]],
     }
     return {"meta": meta, "department": profile, "stations": stations, "unit_types": unit_types,
-            "monthly": months_out, "detail": detail, "history": history}
+            "monthly": months_out, "detail": detail, "history": history, "coverage": _coverage(v, d)}

@@ -192,3 +192,15 @@ def land_shares(jurisdictions, munis, water, rows=150):
         if land:
             out[key] = {g: v / land for g, v in by.items()}
     return out
+
+
+def containing(polygons, points):
+    """[(point key, polygon key)] for every point inside every polygon. polygons: (key, rings);
+    points: (key, lon, lat)."""
+    idx = _Index(polygons)
+    out = []
+    for pk, x, y in points:
+        for key, rings in idx.near((x, y, x, y)):
+            if _inside(x, y, rings):
+                out.append((pk, key))
+    return out

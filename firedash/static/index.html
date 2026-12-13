@@ -72,6 +72,11 @@ a:hover{text-decoration:underline}
 .fd-details summary{cursor:pointer;color:var(--fg)}
 .fd-details p{margin:6px 0}
 .fd-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
+[hidden]{display:none!important}
+.fd-yearbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 6px}
+.fd-yearbar .fd-chips{margin:0}
+.fd-yearbar select{font:inherit;padding:4px 6px;margin-left:4px}
+#hy-top #hy-card{margin-top:10px}
 .fd-chip{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:999px;padding:3px 11px;cursor:pointer}
 .fd-chip[aria-pressed=true]{background:var(--primary);border-color:var(--primary);color:#fff}
 .fd-kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13px;margin:0}
@@ -91,6 +96,11 @@ a:hover{text-decoration:underline}
 .fd-sr-sub{font-size:12px;color:var(--muted)}
 .fd-search li.fd-sr-none{display:block;color:var(--muted);cursor:default}
 .fd-gear{font-size:14px;white-space:nowrap}
+.fd-topleft{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.fd-home{font-size:14px;white-space:nowrap;padding:3px 10px;border:1px solid var(--border);border-radius:999px;text-decoration:none}
+.fd-home:hover{background:var(--panel)}
+.fd-hamlets{columns:2;column-gap:20px;margin:6px 0 0;padding:0;list-style:none;font-size:13px}
+.fd-hamlets li{break-inside:avoid;margin:0 0 3px}
 .fd-titlerow{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
 .fd-home{font-size:12px;padding:2px 10px}
 .fd-section{font-family:var(--serif);font-weight:400;font-size:22px;margin:10px 0 -6px}
@@ -116,7 +126,10 @@ code{font-size:12px;background:color-mix(in srgb,var(--line) 60%,transparent);pa
 <body>
 <div class="fd">
   <div class="fd-top">
-    <nav class="fd-crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+    <div class="fd-topleft">
+      <a href="#/" class="fd-home" title="Back to your start page (pick it in Settings or with “Make this my start page”)">⌂ Home</a>
+      <nav class="fd-crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+    </div>
     <div class="fd-tools">
       <div class="fd-search" role="search">
         <input id="search" type="search" placeholder="Search: department, town or county" autocomplete="off" spellcheck="false"
@@ -421,7 +434,7 @@ function historyTable(host, hist) {
 // ---------- one NFIRS year, month by month (any page with history) ----------
 const yearPanel = () => `<section class="fd-card" id="hy-card"><h2 class="fd-card-h">Pick a year</h2><p class="fd-card-sub">Click a year in the chart or the year-by-year table to see it month by month</p><div id="hy-body"></div></section>`;
 // scope: { path: 'state/NY' | 'county/36111' | 'muni/3611124691' | 'town/NY' | 'dept/FD36111598', name? }
-function historyYears({ H, scope, nerisYear, nerisTotal, initial }) {
+function historyYears({ H, scope, nerisYear, nerisTotal, initial, onChange = null, closeHint = 'Click the year again to close.' }) {
   let hy = initial && H.years.some((y) => String(y.year) === String(initial)) ? String(initial) : null;
   let data = null;
   const setUrl = () => history.replaceState(null, '', location.hash.replace(/\?.*$/, '') + (hy ? '?year=' + hy : ''));
@@ -432,7 +445,7 @@ function historyYears({ H, scope, nerisYear, nerisTotal, initial }) {
     h.textContent = `${hy} by month`;
     if (!data || String(data.year) !== hy) { sub.textContent = 'Loading…'; body.innerHTML = ''; return; }
     const total = data.months.reduce((a, m) => a + m.incidents, 0);
-    sub.textContent = `${fmt(total)} NFIRS incidents in ${hy}${+hy < 1999 ? ' (this release holds fires only)' : ''}. Click the year again to close.`;
+    sub.textContent = `${fmt(total)} NFIRS incidents in ${hy}${+hy < 1999 ? ' (this release holds fires only)' : ''}. ${closeHint}`;
     body.innerHTML = `<div class="fd-grid2" style="margin:0"><div>${legendCats(HCATS, HCATS, hColor)}<div id="hy-chart"></div></div><div id="hy-tbl"></div></div>
       <p class="fd-card-sub" style="margin-top:14px"><b>Most common incident types in ${hy}</b></p><div id="hy-types"></div>`;
     stackedMonths($('#hy-chart'), data.months.map((m) => ({ month: m.month, by_type: foldCats(m.by_cat) })), { order: HCATS, color: hColor });
@@ -457,8 +470,15 @@ function historyYears({ H, scope, nerisYear, nerisTotal, initial }) {
   const pick = (y) => {
     if (String(y) === String(nerisYear)) return;
     hy = hy === String(y) ? null : String(y);
-    setUrl(); draw();
+    setUrl();
+    if (onChange) onChange(hy);
+    draw();
     if (hy) { load(); $('#hy-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  };
+  // for a year menu: show this year (null or the NERIS year: none)
+  const set = (y) => {
+    const want = y && String(y) !== String(nerisYear) ? String(y) : null;
+    if (want !== hy) pick(want || hy);
   };
   const draw = () => {
     historyBars($('#chart-hist'), H, nerisYear, nerisTotal, { selected: hy, onPick: pick, pickHint: 'Click to see this year by month' });
@@ -467,7 +487,31 @@ function historyYears({ H, scope, nerisYear, nerisTotal, initial }) {
   historyTable($('#tbl-hist'), H);
   $('#tbl-hist').addEventListener('click', (ev) => { const tr = ev.target.closest('tbody tr'); if (tr) pick(tr.cells[0].textContent); });
   if (hy) load();
-  return { draw };
+  if (onChange) onChange(hy);
+  return { draw, set };
+}
+// one sentence for the page summary: where the department's own district is
+function coverageLine(c) {
+  const t = c ? c.towns.filter((x) => x.share >= c.min_share) : [];
+  if (!t.length) return '';
+  const pc = (x) => x.share >= 0.995 ? 'all' : Math.round(x.share * 100) + '%';
+  if (t.length === 1) return ` Its district is in <a href="#/muni/${t[0].geoid}">${esc(t[0].label)}</a>${t[0].share < 0.995 ? ` (${pc(t[0])})` : ''}.`;
+  const items = t.map((x) => `<a href="#/muni/${x.geoid}">${esc(x.label)}</a> (${pc(x)})`);
+  return ` Its district covers ${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}.`;
+}
+const placesLine = (c) => c && c.places && c.places.length
+  ? ` It includes ${c.places.length === 1 ? esc(c.places[0].name) : c.places.slice(0, -1).map((p) => esc(p.name)).join(', ') + ' and ' + esc(c.places[c.places.length - 1].name)}.` : '';
+// the department profile's "Based in" and "District covers" rows
+function coverageRows(c) {
+  if (!c) return '';
+  const town = (t) => `<a href="#/muni/${t.geoid}">${esc(t.label)}</a>`;
+  const rows = c.towns.map((t) => {
+    const pc = t.share * 100, small = t.share < c.min_share;
+    return `<div${small ? ' class="fd-muted" title="Under 4%, so this department isn\'t listed on that town\'s page"' : ''}>${town(t)} ${pc >= 99.5 ? '100' : pc < 1 ? '<1' : Math.round(pc)}%</div>`;
+  }).join('');
+  return `${c.hq ? `<dt>Based in</dt><dd>${town(c.hq)}</dd>` : ''}
+    <dt>District covers</dt><dd>${rows || '<span class="fd-muted">No jurisdiction boundary in NERIS</span>'}${rows ? '<div class="fd-muted" style="font-size:12px">Share of the land in its NERIS jurisdiction (rivers and lakes left out)</div>' : ''}</dd>
+    ${c.places && c.places.length ? `<dt>Places in its district</dt><dd>${c.places.map((p) => esc(p.name)).join(', ')}<div class="fd-muted" style="font-size:12px">Named hamlets and villages (USGS place names) inside its NERIS jurisdiction</div></dd>` : ''}`;
 }
 const historyNote = `NFIRS (the National Fire Incident Reporting System) was the national system until NERIS replaced it in January 2026. Its categories differ from NERIS's, so the ${'2026'} bar is shown in gray as a single total. Reporting to NFIRS was voluntary in many places, and what a state passed on changed over the years: some sent only fires, or fires and hazards, in early years (New York sent EMS calls only from 2014), and the 1980s–1990s releases (NFIRS 4.1) hold fires only. So a low year, or a missing category, can mean missing reports rather than fewer calls. A department's own call log is often higher than its NFIRS count: NFIRS holds only the reports that reached FEMA, and whole months are sometimes missing. Response time is alarm to first arrival, where both were recorded.`;
 const noHistory = () => `<section class="fd-card"><h2 class="fd-card-h">History before 2026</h2><p class="fd-card-sub">No NFIRS history is loaded for this ${'state'} yet. <a href="#/settings">Settings</a> explains how to add it.</p></section>`;
@@ -565,6 +609,10 @@ function setupSearch() {
     for (const [town, n] of idx.towns) {
       const sc = matchScore(town, q);
       if (sc) out.push({ sc: sc + 2, kind: 'Place', name: town, sub: n ? `${n} department${n === 1 ? '' : 's'} based here` : 'Stations here', href: `#/town/${CUR}/${encodeURIComponent(town)}` });
+    }
+    for (const [name, geoid, town, depts] of idx.hamlets || []) {
+      const sc = matchScore(name, q);
+      if (sc) out.push({ sc: sc + 1, kind: 'Hamlet', name, sub: town + (depts ? ' · ' + depts : ''), href: '#/muni/' + geoid });
     }
     for (const [fips, name] of idx.counties) {
       const sc = matchScore(name, q);
@@ -826,6 +874,8 @@ async function viewTown(st, town, geoid, qy) {
   const incBased = based.reduce((a, d) => a + d.incidents, 0);
   const where = geoid
     ? `<p class="fd-card-sub">A department is <b>based here</b> when its headquarters on the NERIS map is inside the Census Bureau's boundary for ${esc(town)}. One based elsewhere is listed when at least 4% of the land in its own NERIS jurisdiction is in ${esc(town)} (rivers and lakes don't count), or, for a department that hasn't drawn a jurisdiction, when it has a station here. Only the departments based here count toward the history below.</p>
+       ${data.hamlets && data.hamlets.length ? `<p style="margin-bottom:0"><b>Hamlets and villages</b> <span class="fd-muted">and the department whose district each is in</span></p>
+       <ul class="fd-hamlets">${data.hamlets.map((h) => `<li>${esc(h.name)}${h.departments.length ? ' — ' + h.departments.map((x) => `<a href="#/dept/${x.neris_id}">${esc(x.short)}</a>`).join(', ') : ' <span class="fd-muted">— no district drawn</span>'}</li>`).join('')}</ul>` : ''}
        ${data.places && data.places.length ? `<p>Addresses here: ${data.places.map((p) => `<a href="#/town/${st}/${encodeURIComponent(titleCase(p))}">${esc(titleCase(p))}</a>`).join(', ')}</p>` : ''}`
     : `<p class="fd-card-sub">This page goes by the town departments and stations give in their NERIS address. A hamlet or village address belongs to a larger town or city${data.part_of && data.part_of.length ? '' : ', but none could be placed for this one'}.</p>
        ${data.part_of && data.part_of.length ? `<p>Part of ${data.part_of.map((m) => `<a href="#/muni/${m.geoid}">${esc(m.label)}</a>`).join(', ')}</p>` : ''}`;
@@ -871,9 +921,14 @@ async function viewDept(id, month, hyear) {
   const aidRec = X.aid.filter((a) => /received/i.test(a.label)).reduce((a, x) => a + x.n, 0);
   const placeholderCount = data.stations.filter((x) => x.placeholder).length;
   V.innerHTML = header(meta, d.department,
-    `${esc(d.type || 'Fire')} department in ${esc(d.city || '')}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}. ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`) +
-    `<div class="fd-chips" role="group" aria-label="Show period"><button class="fd-chip" aria-pressed="${!month}" data-m="">All of ${meta.year}</button>${meta.months.map((m) =>
-      `<button class="fd-chip" aria-pressed="${m === month}" data-m="${m}">${monthName(m, 'short')}</button>`).join('')}</div>
+    `${esc(d.type || 'Fire')} department in ${esc(d.city || '')}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`) +
+    `<div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
+        <option value="${meta.year}">${meta.year} so far (NERIS)</option>
+        ${[...H.years].reverse().map((y) => `<option value="${y.year}">${y.year} (NFIRS)</option>`).join('')}</select></label>` : ''}
+      <div class="fd-chips" id="month-chips" role="group" aria-label="Show period"><button class="fd-chip" aria-pressed="${!month}" data-m="">All of ${meta.year}</button>${meta.months.map((m) =>
+      `<button class="fd-chip" aria-pressed="${m === month}" data-m="${m}">${monthName(m, 'short')}</button>`).join('')}</div></div>
+    <div id="hy-top"></div>
+    <div id="neris-now">
     <section class="fd-tiles">
       ${tile(`Incidents, ${esc(period)}`, fmt(X.incidents), month ? `of ${fmt(d.incidents_year)} in ${meta.year}` : 'All incident types')}
       ${tile('Typical call length', X.median_minutes === null ? '—' : X.median_minutes + ' min', 'Median, from dispatch to clear')}
@@ -900,18 +955,19 @@ async function viewDept(id, month, hyear) {
       ${card('chart-fire', 'Fire calls', X.fires.n ? `Building damage and smoke alarms on ${fmt(X.fires.n)} fire calls, where recorded` : 'No fire calls in this period')}
     </div>
     <section class="fd-card"><h2 class="fd-card-h">Most recent calls</h2><p class="fd-card-sub">${esc(period)}, newest first (up to 100). NERIS Public has no addresses or narratives.</p><div id="tbl-recent"></div></section>
+    </div>
     ${H ? `<h2 class="fd-section">History before ${meta.year} <span class="fd-muted">NFIRS, as ${esc(titleCase(H.fd.name || ''))}${H.fd.fdid ? ' (FDID ' + esc(H.fd.fdid) + ')' : ''}</span></h2>
     <div class="fd-grid2">
       ${card('chart-hist', 'Incidents by year', `NFIRS ${H.years[0].year}–${H.years[H.years.length - 1].year}, then ${meta.year} so far from NERIS. Click a year to see its months.`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor))}
       <section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">Click a row to see that year by month</p><div id="tbl-hist" class="fd-scroll"></div></section>
     </div>
-    ${yearPanel()}
+    <div id="hy-home">${yearPanel()}</div>
     ${card('chart-htypes', 'Most common incident types', `All NFIRS years, top 15`)}` : `<section class="fd-card"><h2 class="fd-card-h">History before ${meta.year}</h2><p class="fd-card-sub">${d.nfirs_fdid ? 'No NFIRS incidents found for this department.' : 'This department isn\'t matched to an NFIRS department, or no NFIRS history is loaded for this state yet.'}</p></section>`}
     <div class="fd-grid2">
       <section class="fd-card"><h2 class="fd-card-h">Department profile</h2><p class="fd-card-sub">From the department's own NERIS profile</p>
         <dl class="fd-kv">
           <dt>NERIS ID</dt><dd>${esc(d.neris_id)}</dd>${meta.state === 'NY' ? `<dt>NYS FDID</dt><dd>${esc(d.nys_fdid || '—')}</dd>` : ''}<dt>NFIRS FDID</dt><dd>${esc(d.nfirs_fdid || '—')}</dd>
-          <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Address</dt><dd>${esc([d.address, d.city].filter(Boolean).join(', ') || '—')}</dd>
+          <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Address</dt><dd>${esc([d.address, d.city].filter(Boolean).join(', ') || '—')}</dd>${coverageRows(data.coverage)}
           <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)}</dd>
           <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
           <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
@@ -939,7 +995,16 @@ async function viewDept(id, month, hyear) {
       hbars($('#chart-htypes'), H.types.map((t) => ({ label: t.label, v: t.n, color: hColor(hcat(t.category)), tip: [t.label, `${t.category} (NFIRS ${t.code || '—'})`, fmt(t.n) + ' incidents'] })), 'Bar chart of the most common NFIRS incident types', 20);
     }
   };
-  const HY = H ? historyYears({ H, scope: { path: 'dept/' + id }, nerisYear: meta.year, nerisTotal: d.incidents_year, initial: hyear }) : null;
+  const showYear = (y) => {   // a past year replaces the current-year sections, its panel moves to the top
+    const card = $('#hy-card');
+    if (card) (y ? $('#hy-top') : $('#hy-home')).append(card);
+    $('#neris-now').hidden = !!y;
+    $('#month-chips').hidden = !!y;
+    const sel = $('#dept-year');
+    if (sel) sel.value = y || String(meta.year);
+  };
+  const HY = H ? historyYears({ H, scope: { path: 'dept/' + id }, nerisYear: meta.year, nerisTotal: d.incidents_year, initial: hyear, onChange: showYear, closeHint: `Pick ${meta.year} in the Year menu to go back.` }) : null;
+  if (HY) $('#dept-year').addEventListener('change', (ev) => { HY.set(ev.target.value); window.scrollTo(0, 0); });
   redraw();
   sortTable($('#tbl-months'), [
     { k: 'month', label: 'Month', render: (r) => monthName(r.month) },

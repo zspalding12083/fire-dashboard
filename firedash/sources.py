@@ -139,6 +139,36 @@ def water(bbox, min_m2=20000):
         "spatialRel": "esriSpatialRelIntersects"}, page=1000) if r]
 
 
+GNIS_PLACES = "https://carto.nationalmap.gov/arcgis/rest/services/geonames/MapServer/3"
+
+
+def places(state):
+    """Named populated places (hamlets, villages, neighborhoods) from the USGS Geographic Names
+    Information System: list of dicts with gaz_id, name, county, lon, lat."""
+    out = []
+    for a, g in _points(GNIS_PLACES, {"where": f"state_alpha='{state}'", "outFields": "gaz_id,gaz_name,county_name"}):
+        if g:
+            out.append({"gaz_id": a["gaz_id"], "name": a["gaz_name"], "county": a.get("county_name"),
+                        "lon": g[0], "lat": g[1]})
+    return out
+
+
+def _points(layer_url, params, page=2000):
+    """(attributes, first point) for every feature; point or multipoint geometry, WGS84."""
+    out, off = [], 0
+    while True:
+        j = _query(layer_url, {**params, "returnGeometry": "true", "outSR": 4326, "orderByFields": "OBJECTID",
+                               "resultOffset": off, "resultRecordCount": page})
+        feats = j.get("features", [])
+        for f in feats:
+            g = f.get("geometry") or {}
+            pt = (g["x"], g["y"]) if "x" in g else (tuple(g["points"][0]) if g.get("points") else None)
+            out.append((f["attributes"], pt))
+        off += len(feats)
+        if not feats or not j.get("exceededTransferLimit"):
+            return out
+
+
 def units(prefix):
     return query_all(NERIS_DEPTS + "/3", f"department_neris_id LIKE '{prefix}%'")
 

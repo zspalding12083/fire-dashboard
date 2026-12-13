@@ -142,6 +142,17 @@ CREATE TABLE IF NOT EXISTS dept_muni (
   neris_id TEXT, muni TEXT, share REAL, PRIMARY KEY (neris_id, muni)
 );
 CREATE INDEX IF NOT EXISTS dept_muni_muni ON dept_muni(muni);
+-- named hamlets and villages (USGS GNIS), the municipality each is in, and the departments whose
+-- NERIS jurisdiction contains it
+CREATE TABLE IF NOT EXISTS places (
+  gaz_id INTEGER PRIMARY KEY, state TEXT, name TEXT, county TEXT, lon REAL, lat REAL, muni TEXT
+);
+CREATE INDEX IF NOT EXISTS places_muni ON places(muni);
+CREATE INDEX IF NOT EXISTS places_state ON places(state);
+CREATE TABLE IF NOT EXISTS place_dept (
+  gaz_id INTEGER, neris_id TEXT, PRIMARY KEY (gaz_id, neris_id)
+);
+CREATE INDEX IF NOT EXISTS place_dept_dept ON place_dept(neris_id);
 CREATE TABLE IF NOT EXISTS nfirs_codes (
   field TEXT, code TEXT, descr TEXT, PRIMARY KEY (field, code)
 );
@@ -347,16 +358,24 @@ def fetch_small(state, log):
         log(f"{state}: fetching {name} ...")
         out[name] = fn()
         log(f"  {len(out[name])} rows")
-    out["coverage"] = coverage(state, p, out["municipalities"], log)
+    try:
+        log(f"{state}: fetching named places ...")
+        out["places"] = sources.places(state)
+        log(f"  {len(out['places'])} rows")
+    except Exception as e:   # noqa: BLE001 - an extra: the previous places are kept
+        log(f"  named places skipped: {e}")
+        out["places"] = None
+    out["coverage"], out["place_dept"] = coverage(state, p, out["municipalities"], out["places"], log)
     return out
 
 
-def coverage(state, prefix, munis, log):
-    """[(neris_id, muni, share)]: how much of each department's own jurisdiction boundary (land only,
-    rivers and lakes left out) lies in each municipality. None if the boundaries can't be had: the
-    previous ones are kept then, as this is an extra."""
+def coverage(state, prefix, munis, places, log):
+    """([(neris_id, muni, share)], [(gaz_id, neris_id)]): how much of each department's own jurisdiction
+    boundary (land only, rivers and lakes left out) lies in each municipality, and which named places
+    each boundary contains. None, None if the boundaries can't be had: the previous ones are kept
+    then, as this is an extra."""
     if not munis:
-        return None
+        return None, None
     try:
         log(f"{state}: fetching jurisdiction boundaries ...")
         juris = sources.jurisdictions(prefix)
@@ -366,10 +385,11 @@ def coverage(state, prefix, munis, log):
         water = sources.water((min(xs), min(ys), max(xs), max(ys)))
         log(f"  {len(water)} water areas; measuring ...")
         shares = geo.land_shares(juris, [(a["GEOID"], r) for a, r in munis], water)
+        inside = geo.containing(juris, [(p["gaz_id"], p["lon"], p["lat"]) for p in places]) if places else None
     except Exception as e:   # noqa: BLE001 - towns fall back to station locations
         log(f"  jurisdiction boundaries skipped: {e}")
-        return None
-    return [(k, g, round(v, 4)) for k, d in shares.items() for g, v in d.items() if v >= 0.005]
+        return None, None
+    return [(k, g, round(v, 4)) for k, d in shares.items() for g, v in d.items() if v >= 0.005], inside
 
 
 def stage_incidents(db, state, tz_of, default_tz, log):
@@ -446,6 +466,14 @@ def write_state(db, state, raw):
         db.executemany("INSERT OR REPLACE INTO units VALUES (?,?,?,?)", [(
             u["neris_id"], u.get("department_neris_id"), u.get("station_neris_id"), u.get("type"),
         ) for u in raw["units"] if u.get("neris_id")])
+        if raw.get("places") is not None:
+            db.execute("DELETE FROM places WHERE state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO places VALUES (?,?,?,?,?,?,?)", [
+                (p["gaz_id"], state, p["name"], p["county"], p["lon"], p["lat"], where.find(p["lon"], p["lat"]))
+                for p in raw["places"]])
+        if raw.get("place_dept") is not None:
+            db.execute("DELETE FROM place_dept WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
+            db.executemany("INSERT OR REPLACE INTO place_dept VALUES (?,?)", raw["place_dept"])
         if raw.get("coverage") is not None:
             db.execute("DELETE FROM dept_muni WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
             db.executemany("INSERT OR REPLACE INTO dept_muni VALUES (?,?,?)", raw["coverage"])
@@ -564,10 +592,11 @@ def drop_state(db, state):
     lo, hi = id_range(state)
     with db:
         for t, c in (("departments", "neris_id"), ("stations", "department_neris_id"),
-                     ("units", "department_neris_id"), ("dept_month", "neris_id_dept"), ("dept_muni", "neris_id")):
+                     ("units", "department_neris_id"), ("dept_month", "neris_id_dept"), ("dept_muni", "neris_id"),
+                     ("place_dept", "neris_id")):
             db.execute(f"DELETE FROM {t} WHERE {c} >= ? AND {c} < ?", (lo, hi))
         db.execute(f"DROP TABLE IF EXISTS {inc_table(state)}")
-        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done"):
+        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places"):
             db.execute(f"DELETE FROM {t} WHERE state=?", (state,))
         db.execute("DELETE FROM loaded_states WHERE state=?", (state,))
         db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,NULL,?,?)",
