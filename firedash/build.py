@@ -408,7 +408,8 @@ def search(db, st):
     if st not in STATES:
         return None
     v = View(db, st)
-    depts = v.q("SELECT neris_id, name, city, county FROM departments WHERE state=? ORDER BY name", st)
+    depts = v.q("""SELECT d.neris_id, d.name, d.city, d.county, m.label town FROM departments d
+                   LEFT JOIN municipalities m ON m.geoid = d.muni WHERE d.state=? ORDER BY d.name""", st)
     towns = Counter()
     for d in depts:
         if d["city"]:
@@ -421,8 +422,9 @@ def search(db, st):
     sf = STATES[st][0]
     return {
         "state": st, "state_name": STATE_NAMES[st],
-        "departments": [[d["neris_id"], d["name"], (d["city"] or "").strip().title(), county_name(d["county"]) or ""]
-                        for d in depts],
+        # [id, name, town by map location (else mailing city), county, mailing city]
+        "departments": [[d["neris_id"], d["name"], d["town"] or (d["city"] or "").strip().title(),
+                         county_name(d["county"]) or "", (d["city"] or "").strip().title()] for d in depts],
         "towns": sorted([t, n] for t, n in towns.items()),
         "munis": [[r["geoid"], r["label"], county_name(r["county"]) or "", r["n"]] for r in v.q(
             "SELECT m.geoid, m.label, m.county, count(d.neris_id) n FROM municipalities m "
@@ -586,8 +588,11 @@ def department(db, neris_id, month=None):
     units_by_station = Counter(r["station_neris_id"] for r in
                                v.q("SELECT station_neris_id FROM units WHERE department_neris_id=?", neris_id))
     stations = []
-    for s in v.q("SELECT * FROM stations WHERE department_neris_id=? ORDER BY neris_id", neris_id):
+    for s in v.q("""SELECT s.*, m.label town FROM stations s LEFT JOIN municipalities m ON m.geoid = s.muni
+                    WHERE s.department_neris_id=? ORDER BY s.neris_id""", neris_id):
+        # town: from the station's map location (the mailing city can be another town's post office)
         stations.append({"name": s["station_name"], "address": s["address"], "city": s["city"],
+                         "town": s["town"], "town_geoid": s["muni"], "lon": s["lon"], "lat": s["lat"],
                          "units": units_by_station.get(s["neris_id"], 0) or (s["unit_count"] or 0),
                          "placeholder": is_placeholder(s)})
     unit_types = [{"label": human(r["type"]), "n": r["n"]} for r in v.q(
@@ -600,7 +605,7 @@ def department(db, neris_id, month=None):
         "state": st, "state_name": STATE_NAMES[st],
         "nys_fdid": d["nys_fdid"], "nfirs_fdid": d["nfirs_fdid"], "fips": d["county"], "county": county_name(d["county"]),
         "type": DEPT_TYPES.get(d["department_type"], d["department_type"]),
-        "address": d["address"], "city": d["city"], "website": d["website"],
+        "address": d["address"], "city": d["city"], "website": d["website"], "lon": d["lon"], "lat": d["lat"],
         "volunteer_ff": d["firefighters_volunteer"], "career_ff": d["firefighters_career_ft"],
         "career_pt": d["firefighters_career_pt"], "population_protected": d["population_protected"],
         "stations_listed": summ["listed"] if summ else 0,

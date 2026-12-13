@@ -501,6 +501,7 @@ function coverageLine(c) {
   const t = c ? c.towns.filter((x) => x.share >= c.min_share) : [];
   if (!t.length) return '';
   const pc = (x) => x.share >= 0.995 ? 'all' : Math.round(x.share * 100) + '%';
+  if (t.length === 1 && c.hq && t[0].geoid === c.hq.geoid) return t[0].share < 0.995 ? ` ${pc(t[0])} of its district is there.` : '';
   if (t.length === 1) return ` Its district is in <a href="#/muni/${t[0].geoid}">${esc(t[0].label)}</a>${t[0].share < 0.995 ? ` (${pc(t[0])})` : ''}.`;
   const items = t.map((x) => `<a href="#/muni/${x.geoid}">${esc(x.label)}</a> (${pc(x)})`);
   return ` Its district covers ${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}.`;
@@ -607,9 +608,9 @@ function setupSearch() {
     if (!q) { items = []; render(); return; }
     const idx = await searchIndex(CUR);
     const out = [];
-    for (const [id, name, city, county] of idx.departments) {
-      const sc = Math.max(matchScore(name, q), matchScore(city, q) - 15);
-      if (sc) out.push({ sc: sc + 3, kind: 'Department', name, sub: [city, county].filter(Boolean).join(', '), href: '#/dept/' + id });
+    for (const [id, name, town, county, mail] of idx.departments) {
+      const sc = Math.max(matchScore(name, q), matchScore(town, q) - 15, matchScore(mail || '', q) - 15);
+      if (sc) out.push({ sc: sc + 3, kind: 'Department', name, sub: [town, county].filter(Boolean).join(', '), href: '#/dept/' + id });
     }
     for (const [geoid, label, county, n] of idx.munis || []) {
       const sc = Math.max(matchScore(label, q), matchScore(label.replace(/^\w+( \w+)? of /, ''), q));
@@ -937,7 +938,7 @@ async function viewDept(id, month, hyear) {
   const aidRec = X.aid.filter((a) => /received/i.test(a.label)).reduce((a, x) => a + x.n, 0);
   const placeholderCount = data.stations.filter((x) => x.placeholder).length;
   V.innerHTML = header(meta, d.department,
-    `${esc(d.type || 'Fire')} department in ${esc(d.city || '')}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`, '', up) +
+    `${esc(d.type || 'Fire')} department in ${data.coverage && data.coverage.hq ? `<a href="#/muni/${data.coverage.hq.geoid}">${esc(data.coverage.hq.label)}</a>` : esc(titleCase(d.city || ''))}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`, '', up) +
     `<div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
         <option value="${meta.year}">${meta.year} so far (NERIS)</option>
         ${[...H.years].reverse().map((y) => `<option value="${y.year}">${y.year} (NFIRS)</option>`).join('')}</select></label>` : ''}
@@ -983,7 +984,8 @@ async function viewDept(id, month, hyear) {
       <section class="fd-card"><h2 class="fd-card-h">Department profile</h2><p class="fd-card-sub">From the department's own NERIS profile</p>
         <dl class="fd-kv">
           <dt>NERIS ID</dt><dd>${esc(d.neris_id)}</dd>${meta.state === 'NY' ? `<dt>NYS FDID</dt><dd>${esc(d.nys_fdid || '—')}</dd>` : ''}<dt>NFIRS FDID</dt><dd>${esc(d.nfirs_fdid || '—')}</dd>
-          <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Address</dt><dd>${esc([d.address, d.city].filter(Boolean).join(', ') || '—')}</dd>${coverageRows(data.coverage)}
+          <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Mailing address</dt><dd>${esc([d.address, titleCase(d.city || '')].filter(Boolean).join(', ') || '—')}</dd>
+          <dt>GPS (headquarters)</dt><dd>${gpsHtml(d.lat, d.lon) || '<span class="fd-muted">Not on the NERIS map</span>'}</dd>${coverageRows(data.coverage)}
           <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)}</dd>
           <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
           <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
@@ -1046,10 +1048,26 @@ async function viewDept(id, month, hyear) {
   ], X.recent, { sortKey: 'time' });
   sortTable($('#tbl-stations'), [
     { k: 'name', label: 'Station', wrap: true, render: (r) => { const sp = document.createElement('span'); sp.textContent = r.name; if (r.placeholder) sp.className = 'fd-strike'; return sp; } },
-    { k: 'address', label: 'Address', wrap: true },
+    { k: 'address', label: 'Address', wrap: true, render: (r) => [r.address, titleCase(r.city || '')].filter(Boolean).join(', ') || '—' },
+    { k: 'town', label: 'Location (map)', wrap: true, render: (r) => {
+      const box = document.createElement('div');
+      box.append(r.town_geoid ? link('#/muni/' + r.town_geoid, r.town) : '—');
+      if (r.lat != null && r.lon != null) {
+        const g = link(mapsUrl(r.lat, r.lon), gpsText(r.lat, r.lon) + ' ↗');
+        g.target = '_blank'; g.rel = 'noopener noreferrer'; g.title = 'Open in Google Maps';
+        g.style.cssText = 'display:block;font-size:12px';
+        box.append(g);
+      }
+      return box;
+    } },
     { k: 'units', label: 'Units', num: true },
   ], data.stations, { sortKey: 'units' });
 }
+// GPS coordinates as text, and a Google Maps link to them
+const gpsText = (lat, lon) => `${(+lat).toFixed(5)}, ${(+lon).toFixed(5)}`;
+const mapsUrl = (lat, lon) => `https://www.google.com/maps/search/?api=1&query=${(+lat).toFixed(6)},${(+lon).toFixed(6)}`;
+const gpsHtml = (lat, lon) => lat == null || lon == null ? '' :
+  `${gpsText(lat, lon)} <a href="${mapsUrl(lat, lon)}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>`;
 const titleCase = (s) => String(s || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 
 // ---------- settings page ----------
