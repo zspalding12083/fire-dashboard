@@ -343,9 +343,11 @@ def muni(db, geoid):
         if r["neris_id"]:
             h["departments"].append({"neris_id": r["neris_id"], "short": short_name(r["dname"])})
     out = _place(db, v, st, meta, ids, via_station) or {"meta": meta, "departments": [], "history": None}
-    # the place names (hamlets, villages, post offices) its departments give as their address
-    out["places"] = [r["city"] for r in v.q(
-        "SELECT DISTINCT trim(city) city FROM departments WHERE muni=? AND city IS NOT NULL ORDER BY 1", geoid)]
+    # the post office names its departments give in their mailing address, and who uses each
+    mail = {}
+    for r in v.q("SELECT trim(city) city, name FROM departments WHERE muni=? AND city IS NOT NULL ORDER BY 1, 2", geoid):
+        mail.setdefault(r["city"], []).append(short_name(r["name"]))
+    out["places"] = [[c, names] for c, names in mail.items()]
     out["hamlets"] = list(hamlets.values())
     return out
 
