@@ -1106,7 +1106,13 @@ const freqRows = (fs) => {
     if (f.watts != null) r.watts = Math.max(r.watts ?? 0, f.watts);
     by.set(f.mhz, r);
   }
-  return [...by.values()].map((r) => ({ ...r, uses: [...r.uses].join(', '), classes: [...r.classes].join(', '), modes: [...r.modes].join(', '), emissions: [...r.emissions].join(', ') }));
+  // a repeater transmits on its output; mobiles and portables talk to it on a mobile-only input frequency
+  const rpt = [...by.values()].some((r) => r.uses.has('Repeater'));
+  return [...by.values()].map((r) => {
+    let uses = [...r.uses];
+    if (rpt) uses = uses.length === 1 && uses[0] === 'Mobiles & portables' ? ['Repeater input (mobiles & portables)'] : uses.map((u) => u === 'Repeater' ? 'Repeater output' : u);
+    return { ...r, uses: uses.join(', '), classes: [...r.classes].join(', '), modes: [...r.modes].join(', '), emissions: [...r.emissions].join(', ') };
+  });
 };
 const ulsUrl = (usi) => `https://wireless2.fcc.gov/UlsApp/UlsSearch/license.jsp?licKey=${encodeURIComponent(usi)}`;
 // the radio licenses card on a department page
@@ -1124,9 +1130,10 @@ function radioCard(r) {
         ${freqRows(l.freqs).map((f) => `<tr><td class="num">${(+f.mhz).toFixed(4)}</td><td title="${esc(f.classes)}">${esc(f.uses)}</td><td title="${esc(f.emissions)}">${esc(f.modes || '—')}</td><td class="num">${f.watts != null ? fmt(f.watts) : '—'}</td></tr>`).join('')}
       </tbody></table>` : '<p class="fd-muted">No frequencies listed.</p>'}
     </div>`;
+  const note = '<p class="fd-muted" style="font-size:12px;margin-top:10px">The FCC lists frequencies, use, mode and power. Channel names (like “Fire Ops”) and tones (CTCSS/DPL) aren\'t part of the license.</p>';
   return `<section class="fd-card" id="radio"><h2 class="fd-card-h">Radio licenses (FCC)</h2>
     <p class="fd-card-sub">Active licenses held in this department's name (or by a licensee with a transmitter at one of its stations), from the FCC Universal Licensing System.${asOf}</p>
-    ${L.map(one).join('')}</section>`;
+    ${L.map(one).join('')}${note}</section>`;
 }
 // where a department page's figures come from
 function deptSources(meta, d, data) {
