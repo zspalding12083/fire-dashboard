@@ -961,13 +961,13 @@ async function viewDept(id, month, hyear) {
     </div>
     <section class="fd-card"><h2 class="fd-card-h">Most recent calls</h2><p class="fd-card-sub">${esc(period)}, newest first (up to 100). NERIS Public has no addresses or narratives.</p><div id="tbl-recent"></div></section>
     </div>
-    ${H ? `<h2 class="fd-section">History before ${meta.year} <span class="fd-muted">NFIRS, as ${esc(titleCase(H.fd.name || ''))}${H.fd.fdid ? ' (FDID ' + esc(H.fd.fdid) + ')' : ''}</span></h2>
+    ${H ? `<h2 class="fd-section">History, ${H.years[0].year}–${H.years[H.years.length - 1].year} <span class="fd-muted">NFIRS, as ${esc(titleCase(H.fd.name || ''))}${H.fd.fdid ? ' (FDID ' + esc(H.fd.fdid) + ')' : ''}</span></h2>
     <div class="fd-grid2">
       ${card('chart-hist', 'Incidents by year', `NFIRS ${H.years[0].year}–${H.years[H.years.length - 1].year}, then ${meta.year} so far from NERIS. Click a year to see its months.`, legendCats([...HCATS, NERIS_CAT], [...HCATS, NERIS_CAT], histColor))}
       <section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">Click a row to see that year by month</p><div id="tbl-hist" class="fd-scroll"></div></section>
     </div>
     <div id="hy-home">${yearPanel()}</div>
-    ${card('chart-htypes', 'Most common incident types', `All NFIRS years, top 15`)}` : `<section class="fd-card"><h2 class="fd-card-h">History before ${meta.year}</h2><p class="fd-card-sub">${d.nfirs_fdid ? 'No NFIRS incidents found for this department.' : 'This department isn\'t matched to an NFIRS department, or no NFIRS history is loaded for this state yet.'}</p></section>`}
+    ${card('chart-htypes', `Most common incident types, ${H.years[0].year}–${H.years[H.years.length - 1].year}`, `All NFIRS years, top 15`)}` : `<section class="fd-card"><h2 class="fd-card-h">History before ${meta.year}</h2><p class="fd-card-sub">${d.nfirs_fdid ? 'No NFIRS incidents found for this department.' : 'This department isn\'t matched to an NFIRS department, or no NFIRS history is loaded for this state yet.'}</p></section>`}
     <div class="fd-grid2">
       <section class="fd-card"><h2 class="fd-card-h">Department profile</h2><p class="fd-card-sub">From the department's own NERIS profile</p>
         <dl class="fd-kv">
