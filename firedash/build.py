@@ -162,6 +162,14 @@ def _dept_rows(v, depts, year, thr):
         last_call = {r["d"]: r["last"] for r in v.q(
             f"SELECT neris_id_dept d, max(substr(call_local,1,10)) last FROM {inc_table(v.state)} "
             f"WHERE neris_id_dept IN ({q}) GROUP BY 1", *ids)}
+    pop = {}
+    if depts:
+        ids = [d["neris_id"] for d in depts]
+        try:
+            pop = {r["neris_id"]: r["population"] for r in v.q(
+                f"SELECT neris_id, population FROM dept_pop WHERE neris_id IN ({','.join('?' * len(ids))})", *ids)}
+        except sqlite3.OperationalError:   # a database from before the Census step
+            pop = {}
     out = []
     for d in depts:
         a = act.get(d["neris_id"], {"incidents": 0, "months": 0})
@@ -175,7 +183,7 @@ def _dept_rows(v, depts, year, thr):
             "stations_with_apparatus": s["with_apparatus"] if s and s["units"] else None,
             "station_entries": s["raw"] if s else 0, "units": s["units"] if s else 0,
             "volunteer_ff": d["firefighters_volunteer"], "career_ff": d["firefighters_career_ft"],
-            "population_protected": d["population_protected"],
+            "population_protected": d["population_protected"], "census_pop": pop.get(d["neris_id"]),
             "incidents": a["incidents"], "months_reported": a["months"],
             "last_call": last_call.get(d["neris_id"]), "status": v.status(a, thr),
         })
@@ -594,7 +602,12 @@ def _coverage(v, d):
                    WHERE j.neris_id=? AND j.share >= 0.01 ORDER BY j.share DESC""", d["neris_id"])
     places = v.q("""SELECT p.name, p.muni, m.label town, x.share, x.zip FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
                     LEFT JOIN municipalities m ON m.geoid = p.muni WHERE x.neris_id=? ORDER BY p.name""", d["neris_id"])
-    return {"hq": hq[0] if hq else None, "towns": towns, "min_share": COVER_MIN, "places": places}
+    try:
+        p = v.q("SELECT population, housing_units FROM dept_pop WHERE neris_id=?", d["neris_id"])
+    except sqlite3.OperationalError:
+        p = []
+    return {"hq": hq[0] if hq else None, "towns": towns, "min_share": COVER_MIN, "places": places,
+            "census": p[0] if p else None}
 
 
 def department(db, neris_id, month=None):

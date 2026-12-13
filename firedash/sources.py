@@ -153,6 +153,26 @@ def places(state):
     return out
 
 
+BLOCKS = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Tracts_Blocks/MapServer/2"
+
+
+def blocks(state_fips, page=20000):
+    """A state's populated 2020 Census blocks: list of (lon, lat, population, housing units), at each
+    block's internal point."""
+    out, last = [], 0
+    while True:   # paged by OBJECTID, which is faster than offsets on a layer this size
+        j = _query(BLOCKS, {"where": f"STATE='{state_fips}' AND POP100>0 AND OBJECTID>{last}",
+                            "outFields": "OBJECTID,POP100,HU100,INTPTLON,INTPTLAT", "returnGeometry": "false",
+                            "orderByFields": "OBJECTID", "resultRecordCount": page})
+        feats = j.get("features", [])
+        for f in feats:
+            a = f["attributes"]
+            out.append((float(a["INTPTLON"]), float(a["INTPTLAT"]), int(a["POP100"] or 0), int(a["HU100"] or 0)))
+        if not feats:
+            return out
+        last = feats[-1]["attributes"]["OBJECTID"]
+
+
 GEONAMES_ZIP = "https://download.geonames.org/export/zip/US.zip"
 ZCTA = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/PUMA_TAD_TAZ_UGA_ZCTA/MapServer/1"
 

@@ -842,6 +842,7 @@ function deptTable(host, depts, meta, { showCounty = false, showBased = false } 
     { k: 'units', label: 'Units', num: true, opt: true },
     { k: 'volunteer_ff', label: 'Volun­teers', num: true },
     { k: 'career_ff', label: 'Career FT', num: true },
+    { k: 'census_pop', label: 'District pop. (2020 Census)', num: true, opt: true },
     { k: 'incidents', label: `Incidents ${meta.year}`, num: true },
     { k: 'months_reported', label: 'Months reported', num: true },
     { k: 'last_call', label: 'Last incident' },
@@ -1045,7 +1046,8 @@ async function viewDept(id, month, hyear) {
           <dt>NERIS ID</dt><dd>${esc(d.neris_id)}</dd>${meta.state === 'NY' ? `<dt>NYS FDID</dt><dd>${esc(d.nys_fdid || '—')}</dd>` : ''}<dt>NFIRS FDID</dt><dd>${esc(d.nfirs_fdid || '—')}</dd>
           <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Mailing address</dt><dd>${esc([d.address, titleCase(d.city || '')].filter(Boolean).join(', ') || '—')}</dd>
           <dt>GPS (headquarters)</dt><dd>${gpsHtml(d.lat, d.lon) || '<span class="fd-muted">Not on the NERIS map</span>'}</dd>${coverageRows(data.coverage)}
-          <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)}</dd>
+          <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)} <span class="fd-muted">(the department's own figure in NERIS)</span></dd>
+          <dt>Population in its district</dt><dd>${data.coverage && data.coverage.census ? `${fmt(data.coverage.census.population)} people, ${fmt(data.coverage.census.housing_units)} housing units <span class="fd-muted">(2020 Census blocks inside its NERIS jurisdiction)</span>` : '<span class="fd-muted">No jurisdiction boundary in NERIS to count from</span>'}</dd>
           <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
           <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
           <dt>Radio licenses</dt><dd>${data.radio && data.radio.licenses.length ? `<a href="#radio" class="fd-jump">${data.radio.licenses.map((l) => esc(l.call_sign)).join(', ')}</a>` : '<span class="fd-muted">None found (FCC)</span>'}</dd>
@@ -1179,6 +1181,7 @@ function deptSources(meta, d, data) {
     ${data.history ? item(`History ${data.history.years[0].year}–${data.history.years[data.history.years.length - 1].year}`, 'NFIRS public data release', 'https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data', ' (U.S. Fire Administration), matched by FDID ' + esc(d.nfirs_fdid || '')) : ''}
     ${meta.state === 'NY' ? item('NYS FDID', 'NYS Fire Department Directory', 'https://data.ny.gov/Public-Safety/Fire-Department-Directory-for-New-York-State/qfsu-zcpv') : ''}
     ${item('Towns, and rivers and lakes left out of land shares', 'U.S. Census Bureau TIGERweb', 'https://tigerweb.geo.census.gov/')}
+    ${item('Population in its district', 'U.S. Census Bureau 2020 Census blocks', 'https://tigerweb.geo.census.gov/', ', counted where each block\'s center is inside the NERIS jurisdiction')}
     ${item('Hamlets and villages', 'USGS Geographic Names (GNIS)', 'https://www.usgs.gov/tools/geographic-names-information-system-gnis')}
     ${item('Post office names for ZIP codes', 'GeoNames', 'https://www.geonames.org/', ' (CC BY 4.0), with ZIP code areas from the Census Bureau')}
     ${item('Radio licenses', 'FCC Universal Licensing System', 'https://www.fcc.gov/uls/transactions/daily-weekly', r.file_time ? ', weekly file of ' + new Date(r.file_time * 1000).toLocaleDateString('en-US', { dateStyle: 'medium' }) : '')}
