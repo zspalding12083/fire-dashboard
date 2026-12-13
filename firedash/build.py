@@ -337,12 +337,14 @@ def muni(db, geoid):
     via_station = others
     # named hamlets and villages in this town, with the departments whose district holds each
     hamlets = {}
-    for r in v.q("""SELECT p.gaz_id, p.name, d.neris_id, d.name dname FROM places p
+    # (a hamlet with its own post office: every department with a real share of its ZIP area, largest first)
+    for r in v.q("""SELECT p.gaz_id, p.name, d.neris_id, d.name dname, x.share, x.zip FROM places p
                     LEFT JOIN place_dept x ON x.gaz_id = p.gaz_id LEFT JOIN departments d ON d.neris_id = x.neris_id
-                    WHERE p.muni=? ORDER BY p.name, d.name""", geoid):
-        h = hamlets.setdefault(r["gaz_id"], {"name": r["name"], "departments": []})
+                    WHERE p.muni=? ORDER BY p.name, x.share DESC, d.name""", geoid):
+        h = hamlets.setdefault(r["gaz_id"], {"name": r["name"], "zip": None, "departments": []})
         if r["neris_id"]:
-            h["departments"].append({"neris_id": r["neris_id"], "short": short_name(r["dname"])})
+            h["zip"] = h["zip"] or r["zip"]
+            h["departments"].append({"neris_id": r["neris_id"], "short": short_name(r["dname"]), "share": r["share"]})
     # how much of this town's land each department's district covers
     town_shares = {r["neris_id"]: r["town_share"] for r in v.q(
         "SELECT neris_id, town_share FROM dept_muni WHERE muni=? AND town_share IS NOT NULL", geoid)}
@@ -590,7 +592,7 @@ def _coverage(v, d):
     hq = v.q("SELECT geoid, label FROM municipalities WHERE geoid=?", d["muni"]) if d.get("muni") else []
     towns = v.q("""SELECT m.geoid, m.label, j.share, j.town_share FROM dept_muni j JOIN municipalities m ON m.geoid = j.muni
                    WHERE j.neris_id=? AND j.share >= 0.01 ORDER BY j.share DESC""", d["neris_id"])
-    places = v.q("""SELECT p.name, p.muni, m.label town FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
+    places = v.q("""SELECT p.name, p.muni, m.label town, x.share, x.zip FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
                     LEFT JOIN municipalities m ON m.geoid = p.muni WHERE x.neris_id=? ORDER BY p.name""", d["neris_id"])
     return {"hq": hq[0] if hq else None, "towns": towns, "min_share": COVER_MIN, "places": places}
 

@@ -36,7 +36,8 @@ All the sources are public and free, and none of them needs an API key.
 | [NYS DHSES fire department directory](https://data.ny.gov/Public-Safety/Fire-Department-Directory-for-New-York-State/qfsu-zcpv) | New York FDIDs, used to match NERIS departments to NFIRS | Yearly |
 | [USGS Geographic Names (GNIS)](https://www.usgs.gov/tools/geographic-names-information-system-gnis) | Named hamlets and villages | Nightly |
 | [FCC Universal Licensing System](https://www.fcc.gov/uls/transactions/daily-weekly) weekly land mobile file (`l_LMpriv.zip`, about 425 MB) | Radio licenses and frequencies held by fire organizations, matched to departments by name and transmitter location | Weekly (checked nightly, downloaded only when newer) |
-| [Census TIGERweb](https://tigerweb.geo.census.gov/) | County names, town/city boundaries, and rivers and lakes (to measure jurisdictions on land only) | Yearly |
+| [GeoNames](https://www.geonames.org/) postal codes ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) | Post office names for ZIP codes, so a hamlet with its own post office is measured by its Census ZIP code area | Nightly |
+| [Census TIGERweb](https://tigerweb.geo.census.gov/) | County names, town/city boundaries, ZIP code areas, and rivers and lakes (to measure jurisdictions on land only) | Yearly |
 
 **Read the numbers as floors, not totals.** Reporting to both systems is voluntary in many places, and what each state passed on changed over the years. For example, New York's NFIRS data has only fires in the 1980s and 1990s, mostly fires and hazards until 2013, and every call type including EMS from 2014. Some departments haven't reported to NERIS at all yet. The pages call this out wherever it matters: a category a state didn't report in a given year reads "not reported" rather than 0.
 

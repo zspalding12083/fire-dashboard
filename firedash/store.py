@@ -8,6 +8,7 @@ A state refresh downloads its department data into memory and streams its incide
 table; only when everything has arrived (and the incident total matches NERIS's own count) are the
 live rows replaced, in one transaction. A failed refresh leaves the previous data in place.
 """
+import math
 import contextlib
 import datetime as dt
 import fcntl
@@ -163,8 +164,10 @@ CREATE TABLE IF NOT EXISTS places (
 );
 CREATE INDEX IF NOT EXISTS places_muni ON places(muni);
 CREATE INDEX IF NOT EXISTS places_state ON places(state);
+-- share: for a hamlet with its own post office, the share of its ZIP area's land in the department's
+-- jurisdiction (zip says which); NULL when the hamlet's point is simply inside the jurisdiction
 CREATE TABLE IF NOT EXISTS place_dept (
-  gaz_id INTEGER, neris_id TEXT, PRIMARY KEY (gaz_id, neris_id)
+  gaz_id INTEGER, neris_id TEXT, share REAL, zip TEXT, PRIMARY KEY (gaz_id, neris_id)
 );
 CREATE INDEX IF NOT EXISTS place_dept_dept ON place_dept(neris_id);
 CREATE TABLE IF NOT EXISTS nfirs_codes (
@@ -220,6 +223,10 @@ def connect(path):
     db.executescript(SCHEMA)
     if "town_share" not in {r[1] for r in db.execute("PRAGMA table_info(dept_muni)")}:
         db.execute("ALTER TABLE dept_muni ADD COLUMN town_share REAL")
+    have = {r[1] for r in db.execute("PRAGMA table_info(place_dept)")}
+    for col, typ in (("share", "REAL"), ("zip", "TEXT")):
+        if col not in have:
+            db.execute(f"ALTER TABLE place_dept ADD COLUMN {col} {typ}")
     db.execute("CREATE INDEX IF NOT EXISTS departments_muni ON departments(muni)")
     db.execute("CREATE INDEX IF NOT EXISTS stations_muni ON stations(muni)")
     if (db.execute("SELECT 1 FROM nfirs_month LIMIT 1").fetchone()
@@ -385,6 +392,54 @@ def fetch_small(state, log):
     return out
 
 
+ZIP_MIN = 0.10      # a department covers a post office hamlet when this share of its ZIP area's land is in its district
+ZIP_NEAR_KM = 8     # the GNIS hamlet and the GeoNames post office of the same name must be this close
+
+
+def _norm_place(s):
+    s = re.sub(r"[^a-z0-9 ]", " ", (s or "").lower())
+    return " ".join({"st": "saint", "mt": "mount", "ft": "fort"}.get(w, w) for w in s.split())
+
+
+def _zip_hamlets(state, places, juris, water, inside, log):
+    """Hamlets that have their own post office (a GeoNames ZIP of the same name, nearby) are measured
+    by their Census ZIP area: every department with at least ZIP_MIN of its land. Others keep the
+    point rule. Returns place_dept rows (gaz_id, neris_id, share, zip)."""
+    log(f"{state}: fetching ZIP code names ...")
+    zips = sources.zip_names(state)
+    by_name = {}
+    for z in zips:
+        by_name.setdefault(_norm_place(z["name"]), []).append(z)
+    hz = {}
+    for p in places:
+        best = None
+        for z in by_name.get(_norm_place(p["name"]), []):
+            dx = (z["lon"] - p["lon"]) * 111.32 * math.cos(math.radians(p["lat"]))
+            d = math.hypot(dx, (z["lat"] - p["lat"]) * 110.57)
+            if d <= ZIP_NEAR_KM and (best is None or d < best[0]):
+                best = (d, z["zip"])
+        if best:
+            hz[p["gaz_id"]] = best[1]
+    log(f"  {len(zips)} ZIP codes, {len(hz)} hamlets with their own; fetching ZIP areas ...")
+    areas = sources.zip_areas(set(hz.values()))
+    log(f"  {len(areas)} ZIP areas; measuring ...")
+    shares = {z: {k: v / land for k, v in by.items()} for z, (land, by) in geo.land_areas(areas, juris, water).items()}
+    rows = {}
+    for g, n, _, _ in inside:
+        rows[(g, n)] = (g, n, None, None)
+    for g, z in hz.items():
+        if z not in shares:
+            continue
+        for k in [k for k in list(rows) if k[0] == g]:
+            del rows[k]
+        sh = shares[z]
+        point = [n for gg, n, _, _ in inside if gg == g]
+        for n, v in sh.items():
+            if v >= ZIP_MIN or n in point:
+                rows[(g, n)] = (g, n, round(v, 4), z)
+    return list(rows.values())
+
+
 def coverage(state, prefix, munis, places, log):
     """([(neris_id, muni, share, town_share)], [(gaz_id, neris_id)]): how much of each department's own jurisdiction
     boundary (land only, rivers and lakes left out) lies in each municipality, and which named places
@@ -407,6 +462,12 @@ def coverage(state, prefix, munis, places, log):
     except Exception as e:   # noqa: BLE001 - towns fall back to station locations
         log(f"  jurisdiction boundaries skipped: {e}")
         return None, None
+    inside = [(g, n, None, None) for g, n in inside] if inside is not None else None
+    if inside is not None:
+        try:
+            inside = _zip_hamlets(state, places, juris, water, inside, log)
+        except Exception as e:   # noqa: BLE001 - hamlets keep the point rule
+            log(f"  ZIP areas skipped: {e}")
     rows = []
     for k, (land, by) in areas.items():
         for g, v in by.items():
@@ -497,7 +558,7 @@ def write_state(db, state, raw):
                 for p in raw["places"]])
         if raw.get("place_dept") is not None:
             db.execute("DELETE FROM place_dept WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
-            db.executemany("INSERT OR REPLACE INTO place_dept VALUES (?,?)", raw["place_dept"])
+            db.executemany("INSERT OR REPLACE INTO place_dept (gaz_id, neris_id, share, zip) VALUES (?,?,?,?)", raw["place_dept"])
         if raw.get("coverage") is not None:
             db.execute("DELETE FROM dept_muni WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
             db.executemany("INSERT OR REPLACE INTO dept_muni (neris_id, muni, share, town_share) VALUES (?,?,?,?)", raw["coverage"])

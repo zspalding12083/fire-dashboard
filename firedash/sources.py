@@ -153,6 +153,33 @@ def places(state):
     return out
 
 
+GEONAMES_ZIP = "https://download.geonames.org/export/zip/US.zip"
+ZCTA = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/PUMA_TAD_TAZ_UGA_ZCTA/MapServer/1"
+
+
+def zip_names(state):
+    """A state's ZIP codes with their post office (place) name, from GeoNames (CC BY 4.0):
+    list of dicts with zip, name, county, lat, lon."""
+    import io, zipfile
+    z = zipfile.ZipFile(io.BytesIO(_get(GEONAMES_ZIP)))
+    out = []
+    for line in z.read("US.txt").decode("utf-8").splitlines():
+        f = line.split("\t")
+        if len(f) > 10 and f[4] == state and f[9] and f[10]:
+            out.append({"zip": f[1], "name": f[2], "county": f[5], "lat": float(f[9]), "lon": float(f[10])})
+    return out
+
+
+def zip_areas(zips):
+    """Census ZIP Code Tabulation Area boundaries: list of (zip, rings), simplified to about 20 m."""
+    out, zips = [], sorted(set(zips))
+    for i in range(0, len(zips), 100):
+        q = ",".join(f"'{z}'" for z in zips[i:i + 100] if z.isdigit())
+        out += [(a["ZCTA5"], r) for a, r in _polygons(ZCTA, {"where": f"ZCTA5 IN ({q})", "outFields": "ZCTA5",
+                                                             "maxAllowableOffset": 0.0002}) if r]
+    return out
+
+
 def _points(layer_url, params, page=2000):
     """(attributes, first point) for every feature; point or multipoint geometry, WGS84."""
     out, off = [], 0
