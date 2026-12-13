@@ -137,6 +137,19 @@ CREATE TABLE IF NOT EXISTS nfirs_year (
 );
 CREATE INDEX IF NOT EXISTS nfirs_year_fd ON nfirs_year(state, fdid);
 CREATE INDEX IF NOT EXISTS nfirs_year_sy ON nfirs_year(state, year);
+-- FCC radio licenses held by fire organizations, matched to departments (see fcc.py)
+CREATE TABLE IF NOT EXISTS fcc_license (
+  usi INTEGER PRIMARY KEY, state TEXT, call_sign TEXT, name TEXT, city TEXT, service TEXT,
+  grant_date TEXT, expire_date TEXT, lat REAL, lon REAL, sites INTEGER
+);
+CREATE TABLE IF NOT EXISTS fcc_freq (
+  usi INTEGER, mhz REAL, class TEXT, watts REAL, emission TEXT, PRIMARY KEY (usi, mhz, class)
+);
+CREATE TABLE IF NOT EXISTS dept_fcc (
+  neris_id TEXT, usi INTEGER, how TEXT, state TEXT, PRIMARY KEY (neris_id, usi)
+);
+CREATE INDEX IF NOT EXISTS dept_fcc_state ON dept_fcc(state);
+CREATE TABLE IF NOT EXISTS fcc_meta (key TEXT PRIMARY KEY, value TEXT);
 -- share of each department's NERIS jurisdiction (land only) that lies in each municipality, and
 -- town_share: the share of the municipality's land that the jurisdiction covers
 CREATE TABLE IF NOT EXISTS dept_muni (
@@ -607,7 +620,8 @@ def drop_state(db, state):
                      ("place_dept", "neris_id")):
             db.execute(f"DELETE FROM {t} WHERE {c} >= ? AND {c} < ?", (lo, hi))
         db.execute(f"DROP TABLE IF EXISTS {inc_table(state)}")
-        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places"):
+        db.execute("DELETE FROM fcc_freq WHERE usi IN (SELECT usi FROM fcc_license WHERE state=?)", (state,))
+        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc"):
             db.execute(f"DELETE FROM {t} WHERE state=?", (state,))
         db.execute("DELETE FROM loaded_states WHERE state=?", (state,))
         db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,NULL,?,?)",
@@ -627,8 +641,20 @@ def refresh(db, nfirs_dir=None, states=None, log=print):
         ok = refresh_state(db, st, log) and ok
     if nfirs_dir:
         ok = nfirs.import_dir(db, nfirs_dir, states or loaded(db, ("ok",)), log) and ok
+    refresh_fcc(db, states or loaded(db, ("ok",)), log)
     db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     return ok
+
+
+def refresh_fcc(db, states, log=print, zip_path=None):
+    """FCC radio licenses (weekly file, kept beside the database). An extra: failures are logged only."""
+    from . import fcc
+    folder = os.path.join(os.path.dirname(db.execute("PRAGMA database_list").fetchone()[2]) or ".", "fcc")
+    try:
+        return fcc.refresh(db, list(states), folder, log, zip_path)
+    except Exception:
+        log(traceback.format_exc())
+        return False
 
 
 def load_queued(db, nfirs_dir=None, log=print):
@@ -643,5 +669,6 @@ def load_queued(db, nfirs_dir=None, log=print):
         refresh_state(db, st, log)
         if nfirs_dir and os.path.isdir(nfirs_dir):
             nfirs.import_dir(db, nfirs_dir, [st], log)
+        refresh_fcc(db, loaded(db, ("ok",)), log)
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         done.append(st)

@@ -30,6 +30,8 @@ def main(argv=None):
     ds.add_argument("state")
     sub.add_parser("nfirs-import", help="read the NFIRS zip files for the loaded states")
     sub.add_parser("status", help="show loaded states and the last refreshes")
+    fc = sub.add_parser("fcc", help="load FCC radio licenses for the loaded states (downloads the weekly file when newer)")
+    fc.add_argument("--zip", help="use this copy of l_LMpriv.zip instead of downloading")
     sn = sub.add_parser("snapshot", help="write a compact, gzipped copy of the database (safe while serving)")
     sn.add_argument("out", help="output file, e.g. firedash.db.gz, or - for standard output")
     a = p.parse_args(argv)
@@ -61,6 +63,8 @@ def main(argv=None):
         elif a.cmd == "drop-state":
             store.drop_state(db, state_arg(a.state))
             db.execute("VACUUM")
+        elif a.cmd == "fcc":
+            sys.exit(0 if store.refresh_fcc(db, store.loaded(db, ("ok",)), log, a.zip) else 1)
         elif a.cmd == "nfirs-import":
             sys.exit(0 if nfirs.import_dir(db, a.nfirs_dir, store.loaded(db, ("ok",)), log) else 1)
         elif a.cmd == "status":

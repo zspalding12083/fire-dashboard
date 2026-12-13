@@ -1,5 +1,6 @@
 """Turn the SQLite tables into the JSON the page draws: state, county, town and department views,
 the search index and the list of states."""
+import sqlite3
 import math
 import re
 from collections import Counter, defaultdict
@@ -557,6 +558,32 @@ def dept_history(db, st, fdid):
     return h
 
 
+FCC_SERVICES = {"PW": "Public Safety Pool", "YW": "Public Safety Pool, trunked", "IG": "Industrial/Business Pool",
+                "YG": "Industrial/Business Pool, trunked", "PA": "Public Safety 4.9 GHz"}
+
+
+def _radio(v, d):
+    """FCC radio licenses matched to the department (fcc.py), with their frequencies, and when the
+    FCC file was read."""
+    from . import fcc
+    try:
+        v.q("SELECT 1 FROM dept_fcc LIMIT 1")
+    except sqlite3.OperationalError:   # a database from before the FCC step
+        return {"licenses": [], "file_time": None}
+    lic = v.q("""SELECT l.*, x.how FROM dept_fcc x JOIN fcc_license l ON l.usi = x.usi
+                 WHERE x.neris_id=? ORDER BY l.call_sign""", d["neris_id"])
+    out = []
+    for L in lic:
+        freqs = [{"mhz": f["mhz"], "class": f["class"], "watts": f["watts"], "emission": f["emission"],
+                  "mode": fcc.mode(f["emission"])}
+                 for f in v.q("SELECT * FROM fcc_freq WHERE usi=? ORDER BY mhz, class", L["usi"])]
+        out.append({"usi": L["usi"], "call_sign": L["call_sign"], "name": L["name"], "service": L["service"],
+                    "service_label": FCC_SERVICES.get(L["service"]), "grant": L["grant_date"],
+                    "expire": L["expire_date"], "how": L["how"], "lat": L["lat"], "lon": L["lon"], "freqs": freqs})
+    when = v.q("SELECT value FROM fcc_meta WHERE key='file_time'")
+    return {"licenses": out, "file_time": float(when[0]["value"]) if when else None}
+
+
 def _coverage(v, d):
     """Where a department is: its headquarters town, and the towns its own NERIS jurisdiction covers
     (share of the jurisdiction's land in each, rivers and lakes left out; slivers under 1% dropped)."""
@@ -580,7 +607,7 @@ def department(db, neris_id, month=None):
     meta = v.meta()
     history = dept_history(db, st, d["nfirs_fdid"]) if d["nfirs_fdid"] else None
     if "year" not in meta or not v.has_incidents():
-        return {"meta": meta, "department": d, "history": history, "coverage": _coverage(v, d)}
+        return {"meta": meta, "department": d, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d)}
     tbl = inc_table(st)
     year = str(meta["year"])
     if month and not re.fullmatch(r"\d{4}-\d{2}", month):
@@ -696,4 +723,4 @@ def department(db, neris_id, month=None):
         } for r in sorted(rows, key=lambda r: r["call_local"], reverse=True)[:100]],
     }
     return {"meta": meta, "department": profile, "stations": stations, "unit_types": unit_types,
-            "monthly": months_out, "detail": detail, "history": history, "coverage": _coverage(v, d)}
+            "monthly": months_out, "detail": detail, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d)}

@@ -73,6 +73,10 @@ a:hover{text-decoration:underline}
 .fd-details p{margin:6px 0}
 .fd-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
 [hidden]{display:none!important}
+.fd-lic{margin-top:14px}.fd-lic h3{font-size:15px;margin:0 0 2px}.fd-lic h3 .fd-muted{font-weight:400;margin-left:6px}
+.fd-freqs{width:auto;min-width:360px;font-size:13px;margin-top:6px}.fd-freqs td,.fd-freqs th{padding:3px 12px 3px 0}.fd-freqs th{cursor:default}.fd-freqs .num{text-align:right}
+.fd-sources{margin:28px 0 8px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.fd-sources h2{font-size:14px;margin:0 0 6px;color:var(--fg)}.fd-sources ul{margin:0 0 8px;padding-left:18px}.fd-sources li{margin:2px 0}
 .fd-yearbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 6px}
 .fd-yearbar .fd-chips{margin:0}
 .fd-yearbar select{font:inherit;padding:4px 6px;margin-left:4px}
@@ -97,7 +101,7 @@ a:hover{text-decoration:underline}
 .fd-search li.fd-sr-none{display:block;color:var(--muted);cursor:default}
 .fd-gear{font-size:14px;white-space:nowrap}
 .fd-topleft{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.fd-homelink{font-size:14px;white-space:nowrap;padding:3px 10px;border:1px solid var(--border);border-radius:999px;text-decoration:none}
+.fd-homelink{font-size:14px;white-space:nowrap;padding:3px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none}
 .fd-homelink:hover{background:var(--panel)}
 .fd-up{text-decoration:none;white-space:nowrap}
 .fd-hamlets{columns:2;column-gap:20px;margin:6px 0 0;padding:0;list-style:none;font-size:13px}
@@ -997,10 +1001,13 @@ async function viewDept(id, month, hyear) {
           <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)}</dd>
           <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
           <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
+          <dt>Radio licenses</dt><dd>${data.radio && data.radio.licenses.length ? `<a href="#radio" class="fd-jump">${data.radio.licenses.map((l) => esc(l.call_sign)).join(', ')}</a>` : '<span class="fd-muted">None found (FCC)</span>'}</dd>
           ${d.website ? `<dt>Website</dt><dd><a href="${esc(/^https?:\/\//i.test(d.website) ? d.website : 'https://' + d.website)}" rel="noopener noreferrer" target="_blank">${esc(d.website)}</a></dd>` : ''}
         </dl></section>
       <section class="fd-card"><h2 class="fd-card-h">Stations in NERIS</h2><p class="fd-card-sub">${placeholderCount ? `${placeholderCount} placeholder ${placeholderCount === 1 ? 'entry is' : 'entries are'} struck through and not counted.` : 'As listed in NERIS.'}</p><div id="tbl-stations"></div></section>
-    </div>`;
+    </div>
+    ${radioCard(data.radio)}
+    ${deptSources(meta, d, data)}`;
   wireHome();
   V.querySelectorAll('.fd-chip[data-m]').forEach((b) => b.addEventListener('click', () => go(b.dataset.m || null)));
   const months = data.monthly;
@@ -1070,6 +1077,58 @@ async function viewDept(id, month, hyear) {
     } },
     { k: 'units', label: 'Units', num: true },
   ], data.stations, { sortKey: 'units' });
+}
+// FCC station class codes in plain words
+const fccUse = (c) => { c = (c || '').toUpperCase();
+  if (/^FB[2-8]/.test(c)) return 'Repeater'; if (c.startsWith('FB')) return 'Base station';
+  if (c.startsWith('FX1')) return 'Control station'; if (c.startsWith('FX')) return 'Fixed link';
+  if (c.startsWith('MO')) return 'Mobiles & portables'; if (c.startsWith('ML')) return 'Mobile relay';
+  return c || '—'; };
+// one row per frequency: its uses (base, mobiles ...), modes, and the highest power
+const freqRows = (fs) => {
+  const by = new Map();
+  for (const f of fs) {
+    const r = by.get(f.mhz) || { mhz: f.mhz, uses: new Set(), classes: new Set(), modes: new Set(), emissions: new Set(), watts: null };
+    r.uses.add(fccUse(f.class)); if (f.class) r.classes.add(f.class); if (f.mode) r.modes.add(f.mode); if (f.emission) r.emissions.add(f.emission);
+    if (f.watts != null) r.watts = Math.max(r.watts ?? 0, f.watts);
+    by.set(f.mhz, r);
+  }
+  return [...by.values()].map((r) => ({ ...r, uses: [...r.uses].join(', '), classes: [...r.classes].join(', '), modes: [...r.modes].join(', '), emissions: [...r.emissions].join(', ') }));
+};
+const ulsUrl = (usi) => `https://wireless2.fcc.gov/UlsApp/UlsSearch/license.jsp?licKey=${encodeURIComponent(usi)}`;
+// the radio licenses card on a department page
+function radioCard(r) {
+  if (!r) return '';
+  const L = r.licenses || [];
+  const asOf = r.file_time ? ` FCC file of ${new Date(r.file_time * 1000).toLocaleDateString('en-US', { dateStyle: 'medium' })}.` : '';
+  if (!L.length) return `<section class="fd-card" id="radio"><h2 class="fd-card-h">Radio licenses (FCC)</h2>
+    <p class="fd-card-sub">${r.file_time ? 'No active FCC license found in this department\'s name or at its stations. Many departments use their county\'s dispatch and fireground frequencies instead of holding their own.' : 'FCC licenses haven\'t been loaded yet.'}${asOf}</p></section>`;
+  const one = (l) => `<div class="fd-lic">
+      <h3><a href="${ulsUrl(l.usi)}" target="_blank" rel="noopener noreferrer" title="Open the license in the FCC's ULS">${esc(l.call_sign)} ↗</a>
+        <span class="fd-muted">${esc(l.name)}</span></h3>
+      <p class="fd-card-sub">${esc(l.service_label || l.service || '')}${l.expire ? ` · expires ${esc(l.expire)}` : ''}${l.lat != null ? ` · transmitter ${gpsHtml(l.lat, l.lon)}` : ''}${l.how === 'site' ? ' · <span title="The licensee name differs from the department\'s, but a transmitter is at one of its stations">matched by transmitter location</span>' : ''}</p>
+      ${l.freqs.length ? `<table class="fd-table fd-freqs"><thead><tr><th class="num">MHz</th><th>Use</th><th>Mode</th><th class="num" title="Highest output power listed">Watts</th></tr></thead><tbody>
+        ${freqRows(l.freqs).map((f) => `<tr><td class="num">${(+f.mhz).toFixed(4)}</td><td title="${esc(f.classes)}">${esc(f.uses)}</td><td title="${esc(f.emissions)}">${esc(f.modes || '—')}</td><td class="num">${f.watts != null ? fmt(f.watts) : '—'}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="fd-muted">No frequencies listed.</p>'}
+    </div>`;
+  return `<section class="fd-card" id="radio"><h2 class="fd-card-h">Radio licenses (FCC)</h2>
+    <p class="fd-card-sub">Active licenses held in this department's name (or by a licensee with a transmitter at one of its stations), from the FCC Universal Licensing System.${asOf}</p>
+    ${L.map(one).join('')}</section>`;
+}
+// where a department page's figures come from
+function deptSources(meta, d, data) {
+  const r = data.radio || {};
+  const item = (what, src, href, extra = '') => `<li><b>${what}</b>: <a href="${href}" target="_blank" rel="noopener noreferrer">${src}</a>${extra}</li>`;
+  return `<footer class="fd-sources"><h2>Data sources for this page</h2><ul>
+    ${item('Profile, stations, units, staffing and incidents', 'NERIS Public', 'https://neris.fsri.org/', ' (UL Fire Safety Research Institute and the U.S. Fire Administration), refreshed nightly; incidents are published about 60 days late')}
+    ${item('Jurisdiction boundary', 'NERIS department jurisdictions', 'https://neris.fsri.org/departments/' + encodeURIComponent(d.neris_id), ', the department\'s own map of the area it serves')}
+    ${data.history ? item(`History ${data.history.years[0].year}–${data.history.years[data.history.years.length - 1].year}`, 'NFIRS public data release', 'https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data', ' (U.S. Fire Administration), matched by FDID ' + esc(d.nfirs_fdid || '')) : ''}
+    ${meta.state === 'NY' ? item('NYS FDID', 'NYS Fire Department Directory', 'https://data.ny.gov/Public-Safety/Fire-Department-Directory-for-New-York-State/qfsu-zcpv') : ''}
+    ${item('Towns, and rivers and lakes left out of land shares', 'U.S. Census Bureau TIGERweb', 'https://tigerweb.geo.census.gov/')}
+    ${item('Hamlets and villages', 'USGS Geographic Names (GNIS)', 'https://www.usgs.gov/tools/geographic-names-information-system-gnis')}
+    ${item('Radio licenses', 'FCC Universal Licensing System', 'https://www.fcc.gov/uls/transactions/daily-weekly', r.file_time ? ', weekly file of ' + new Date(r.file_time * 1000).toLocaleDateString('en-US', { dateStyle: 'medium' }) : '')}
+    ${item('Maps', 'Google Maps', 'https://www.google.com/maps', ', for the GPS links only')}
+  </ul><p class="fd-muted">Counts are what departments reported, so they are a floor, not a total. Matches between sources (NFIRS FDID, FCC licensee, towns) are made by this dashboard, not by the sources.</p></footer>`;
 }
 // GPS coordinates as text, and a Google Maps link to them
 const gpsText = (lat, lon) => `${(+lat).toFixed(5)}, ${(+lon).toFixed(5)}`;
