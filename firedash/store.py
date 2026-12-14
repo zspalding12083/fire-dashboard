@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS departments (
   address TEXT, city TEXT, zip TEXT, time_zone TEXT, website TEXT,
   firefighters_volunteer INTEGER, firefighters_career_ft INTEGER, firefighters_career_pt INTEGER,
   population_protected INTEGER, station_count INTEGER, unit_count INTEGER,
-  nys_fdid TEXT, nfirs_fdid TEXT, lon REAL, lat REAL, muni TEXT
+  nys_fdid TEXT, nfirs_fdid TEXT, lon REAL, lat REAL, muni TEXT,
+  psap TEXT   -- JSON: what the department told NERIS about the 911 center that dispatches it
 );
 CREATE TABLE IF NOT EXISTS nys_directory (
   fdid TEXT PRIMARY KEY, name TEXT, city TEXT, county TEXT
@@ -159,6 +160,10 @@ CREATE TABLE IF NOT EXISTS dept_fcc (
   neris_id TEXT, usi INTEGER, how TEXT, state TEXT, PRIMARY KEY (neris_id, usi)
 );
 CREATE INDEX IF NOT EXISTS dept_fcc_state ON dept_fcc(state);
+-- licenses held by county governments (fcc.py): kind '911' when the name says 911 / emergency, else 'other'
+CREATE TABLE IF NOT EXISTS county_fcc (
+  fips TEXT, usi INTEGER, kind TEXT, state TEXT, PRIMARY KEY (fips, usi)
+);
 CREATE TABLE IF NOT EXISTS fcc_meta (key TEXT PRIMARY KEY, value TEXT);
 -- share of each department's NERIS jurisdiction (land only) that lies in each municipality, and
 -- town_share: the share of the municipality's land that the jurisdiction covers
@@ -226,7 +231,7 @@ def connect(path):
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     for t in ("departments", "stations"):   # columns added after a database was created
         have = {r[1] for r in db.execute(f"PRAGMA table_info({t})")}
-        for col, typ in (("lon", "REAL"), ("lat", "REAL"), ("muni", "TEXT")):
+        for col, typ in (("lon", "REAL"), ("lat", "REAL"), ("muni", "TEXT")) + ((("psap", "TEXT"),) if t == "departments" else ()):
             if have and col not in have:
                 db.execute(f"ALTER TABLE {t} ADD COLUMN {col} {typ}")
     db.executescript(SCHEMA)
@@ -298,6 +303,16 @@ def write_lock(db_path):
             yield
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
+
+
+PSAP_FIELDS = ("psap_type", "psap_capability", "psap_discipline", "psap_jurisdiction",
+               "protocol_med", "protocol_fire", "avl_usage")
+
+
+def psap_json(d):
+    """The department's answers about its 911 center (NERIS), only the ones it gave, as JSON."""
+    out = {k: str(d[k]).strip().upper() for k in PSAP_FIELDS if d.get(k) not in (None, "")}
+    return json.dumps(out, sort_keys=True) if out else None
 
 
 def _int(v):
@@ -562,13 +577,16 @@ def write_state(db, state, raw):
         if state == "NY":
             db.execute("DELETE FROM nys_directory")
             db.executemany("INSERT OR REPLACE INTO nys_directory VALUES (?,?,?,?)", nys)
-        db.executemany("INSERT OR REPLACE INTO departments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(
+        db.executemany("""INSERT OR REPLACE INTO departments (neris_id, state, county, name, department_type,
+            address, city, zip, time_zone, website, firefighters_volunteer, firefighters_career_ft,
+            firefighters_career_pt, population_protected, station_count, unit_count, nys_fdid, nfirs_fdid,
+            lon, lat, muni, psap) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", [(
             d["neris_id"], state, d["neris_id"][2:7], d.get("name"), d.get("department_type"),
             d.get("address_line_1"), d.get("city"), (d.get("zip_code") or "")[:5] or None, d.get("time_zone"),
             d.get("website"), _int(d.get("firefighters_volunteer")), _int(d.get("firefighters_career_ft")),
             _int(d.get("firefighters_career_pt")), _int(d.get("population_protected")),
             _int(d.get("station_count")), _int(d.get("unit_count")), fdid(d), None,
-            d.get("_lon"), d.get("_lat"), where.find(d.get("_lon"), d.get("_lat")),
+            d.get("_lon"), d.get("_lat"), where.find(d.get("_lon"), d.get("_lat")), psap_json(d),
         ) for d in raw["departments"] if d.get("neris_id")])
         db.executemany("INSERT OR REPLACE INTO stations VALUES (?,?,?,?,?,?,?,?,?)", [(
             s["neris_id"], s.get("department_neris_id"), s.get("station_name"),

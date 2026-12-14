@@ -1,5 +1,6 @@
 """Turn the SQLite tables into the JSON the page draws: state, county, town and department views,
 the search index and the list of states."""
+import json
 import sqlite3
 import math
 import re
@@ -290,6 +291,8 @@ def county(db, fips):
     hi = "FD" + f"{int(fips) + 1:05d}"      # index-friendly range instead of LIKE
     depts = v.q("SELECT * FROM departments WHERE county=? ORDER BY name", fips)
     out["departments"] = _dept_rows(v, depts, year, thr)
+    out["psap"] = _psap_county(depts)
+    out["radio"] = _county_radio(v, fips)
     names = {d["neris_id"]: d["department"] for d in out["departments"]}
     out["monthly"] = [dict(r, department=names.get(r["neris_id"], r["neris_id"])) for r in v.q(
         """SELECT neris_id_dept neris_id, month, sum(n) incidents FROM dept_month
@@ -578,19 +581,16 @@ def dept_history(db, st, fdid):
 
 
 FCC_SERVICES = {"PW": "Public Safety Pool", "YW": "Public Safety Pool, trunked", "IG": "Industrial/Business Pool",
-                "YG": "Industrial/Business Pool, trunked", "PA": "Public Safety 4.9 GHz"}
+                "YG": "Industrial/Business Pool, trunked", "PA": "Public Safety 4.9 GHz",
+                "GE": "Public Safety 800 MHz", "YE": "Public Safety 800 MHz, trunked",
+                "GF": "Public Safety 800 MHz (NPSPAC)", "YF": "Public Safety 800 MHz (NPSPAC), trunked",
+                "SG": "Public Safety 700 MHz", "SY": "Public Safety 700 MHz, trunked",
+                "GB": "Business 800 MHz", "YB": "Business 800 MHz, trunked"}
 
 
-def _radio(v, d):
-    """FCC radio licenses matched to the department (fcc.py), with their frequencies, and when the
-    FCC file was read."""
+def _licenses(v, lic):
+    """FCC license rows with their frequencies, as the page shows them."""
     from . import fcc
-    try:
-        v.q("SELECT 1 FROM dept_fcc LIMIT 1")
-    except sqlite3.OperationalError:   # a database from before the FCC step
-        return {"licenses": [], "file_time": None}
-    lic = v.q("""SELECT l.*, x.how FROM dept_fcc x JOIN fcc_license l ON l.usi = x.usi
-                 WHERE x.neris_id=? ORDER BY l.call_sign""", d["neris_id"])
     out = []
     for L in lic:
         freqs = [{"mhz": f["mhz"], "class": f["class"], "watts": f["watts"], "emission": f["emission"],
@@ -599,8 +599,80 @@ def _radio(v, d):
         out.append({"usi": L["usi"], "call_sign": L["call_sign"], "name": L["name"], "service": L["service"],
                     "service_label": FCC_SERVICES.get(L["service"]), "grant": L["grant_date"],
                     "expire": L["expire_date"], "how": L["how"], "lat": L["lat"], "lon": L["lon"], "freqs": freqs})
+    return out
+
+
+def _fcc_time(v):
     when = v.q("SELECT value FROM fcc_meta WHERE key='file_time'")
-    return {"licenses": out, "file_time": float(when[0]["value"]) if when else None}
+    return float(when[0]["value"]) if when else None
+
+
+def _radio(v, d):
+    """FCC radio licenses matched to the department (fcc.py), with their frequencies, and when the
+    FCC file was read."""
+    try:
+        v.q("SELECT 1 FROM dept_fcc LIMIT 1")
+    except sqlite3.OperationalError:   # a database from before the FCC step
+        return {"licenses": [], "file_time": None}
+    lic = v.q("""SELECT l.*, x.how FROM dept_fcc x JOIN fcc_license l ON l.usi = x.usi
+                 WHERE x.neris_id=? ORDER BY l.call_sign""", d["neris_id"])
+    return {"licenses": _licenses(v, lic), "file_time": _fcc_time(v)}
+
+
+def _county_radio(v, fips):
+    """The county government's FCC licenses: the 911 / emergency ones first (fcc.py says which).
+    loaded: False until the FCC file has been read with county licenses in mind."""
+    try:
+        lic = v.q("""SELECT l.*, x.kind how FROM county_fcc x JOIN fcc_license l ON l.usi = x.usi
+                     WHERE x.fips=? ORDER BY x.kind='other', l.name, l.call_sign""", fips)
+        loader = v.q("SELECT value FROM fcc_meta WHERE key='loader'")
+    except sqlite3.OperationalError:
+        return {"licenses": [], "file_time": None, "loaded": False}
+    from . import fcc
+    return {"licenses": _licenses(v, lic), "file_time": _fcc_time(v),
+            "loaded": bool(loader) and loader[0]["value"] == fcc.LOADER}
+
+
+# What departments tell NERIS about the 911 center that dispatches them (store.PSAP_FIELDS)
+PSAP_LABELS = {
+    "psap_type": ("911 center", {"PRIMARY": "Primary (answers the 911 call)", "SECONDARY": "Secondary (911 calls are transferred to it)"}),
+    "psap_capability": ("911 system", {"NG911": "Next Generation 911 (NG911)", "LEGACY": "Legacy (E911)"}),
+    "psap_discipline": ("Dispatches", {"MULTIPLE": "Several services (fire, EMS, police)", "SINGLE": "One service"}),
+    "psap_jurisdiction": ("Serves", {"MULTIPLE": "Several jurisdictions", "SINGLE": "One jurisdiction"}),
+    "protocol_fire": ("Fire call-taking protocol", {"APCO": "APCO", "PROQA": "ProQA (Priority Dispatch)", "IAED": "IAED (Priority Dispatch)", "OTHER": "Other"}),
+    "protocol_med": ("Medical call-taking protocol", {"APCO": "APCO", "PROQA": "ProQA (Priority Dispatch)", "IAED": "IAED (Priority Dispatch)", "OTHER": "Other"}),
+    "avl_usage": ("Vehicle tracking (AVL)", {"TRUE": "Used", "FALSE": "Not marked as used"}),
+}
+
+
+def _psap_label(k, val):
+    return PSAP_LABELS[k][1].get(val) or human(val)
+
+
+def _psap(d):
+    """A department's own answers, in a fixed order: [{label, value}]."""
+    try:
+        got = json.loads(d["psap"] or "{}")
+    except (IndexError, KeyError, ValueError):
+        return []
+    return [{"label": lab, "value": _psap_label(k, got[k])} for k, (lab, _) in PSAP_LABELS.items() if k in got]
+
+
+def _psap_county(depts):
+    """How a county's departments answered: [{label, counts: [{value, n}], blank}] and how many answered at all."""
+    answers = []
+    for d in depts:
+        try:
+            answers.append(json.loads(d["psap"] or "{}"))
+        except (IndexError, KeyError, ValueError):
+            answers.append({})
+    fields = []
+    for k, (lab, _) in PSAP_LABELS.items():
+        c = Counter(a[k] for a in answers if k in a)
+        fields.append({"label": lab, "counts": [{"value": _psap_label(k, x), "n": n} for x, n in c.most_common()],
+                       "blank": len(answers) - sum(c.values())})
+    # AVL is "false" unless a department ticks it, so it doesn't count as an answer
+    return {"departments": len(depts), "answered": sum(1 for a in answers if set(a) - {"avl_usage"}), "fields": fields}
 
 
 def _coverage(v, d):
@@ -670,6 +742,7 @@ def department(db, neris_id, month=None):
         "units": sum(units_by_station.values()),
         "incidents_year": act["incidents"], "months_reported": act["months"],
         "status": v.status(act, meta["reporting_threshold"]),
+        "psap": _psap(d),
     }
 
     # month-by-month for the whole year (always), by category, with averages

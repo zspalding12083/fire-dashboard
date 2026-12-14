@@ -98,6 +98,9 @@ tr[tabindex]{cursor:pointer}
 .fd-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
 @media (max-width:420px){.fd-kv{grid-template-columns:minmax(0,1fr)}.fd-kv dt{margin-top:6px}}
 .fd-muted{color:var(--muted)}
+.fd-psap th{text-align:left;font-weight:600;white-space:nowrap;vertical-align:top;width:1%}
+.fd-psap td{white-space:normal}
+.fd-psaplist{margin:0;padding:0;list-style:none}
 .fd-stack{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
 .fd-stack>.fd-card{margin:0}
 .fd-card-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:6px 14px}
@@ -932,6 +935,7 @@ async function viewCounty(fips, qy) {
     </div>
     ${H ? `<section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">NFIRS incidents from ${esc(name)} departments; click a year to see it by month</p><div id="tbl-hist" class="fd-scroll"></div></section>${yearPanel()}` : noHistory()}
     <section class="fd-card"><h2 class="fd-card-h">All ${esc(name)} departments</h2><p class="fd-card-sub">Staffing and stations come from each department's own NERIS profile; blanks mean the department hasn't filled that in. Click a column to sort, or a name for details.</p><div id="tbl"></div></section>
+    <div class="fd-grid2">${psapCard(data.psap, name)}${countyRadioCard(data.radio, name)}</div>
     <details class="fd-details"><summary>About this data</summary>
       ${s.state === 'NY' ? `<p>NYS FDIDs come from the NYS DHSES Office of Fire Prevention and Control fire department directory, matched to NERIS by department name. ${nys.length ? 'In the state directory but not matched to NERIS: ' + esc(nys.join(', ')) + '.' : ''}</p>` : ''}
       ${H ? `<p>${historyNote} NFIRS departments are placed in this county by the county in their NFIRS listing or by their match to a NERIS department.</p>` : ''}
@@ -1061,6 +1065,7 @@ async function viewDept(id, month, hyear) {
           <dt>Population in its district</dt><dd>${data.coverage && data.coverage.census ? `${fmt(data.coverage.census.population)} people, ${fmt(data.coverage.census.housing_units)} housing units <span class="fd-muted">(2020 Census blocks inside its NERIS jurisdiction)</span>` : '<span class="fd-muted">No jurisdiction boundary in NERIS to count from</span>'}</dd>
           <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
           <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
+          <dt>911 and dispatch</dt><dd>${d.psap && d.psap.length ? `<ul class="fd-psaplist">${d.psap.map((x) => `<li>${esc(x.label)}: ${esc(x.value)}</li>`).join('')}</ul><span class="fd-muted">As the department told NERIS</span>` : '<span class="fd-muted">Not filled in on NERIS</span>'}</dd>
           <dt>Radio licenses</dt><dd>${data.radio && data.radio.licenses.length ? `<a href="#radio" class="fd-jump">${data.radio.licenses.map((l) => esc(l.call_sign)).join(', ')}</a>` : '<span class="fd-muted">None found (FCC)</span>'}</dd>
           ${d.website ? `<dt>Website</dt><dd><a href="${esc(/^https?:\/\//i.test(d.website) ? d.website : 'https://' + d.website)}" rel="noopener noreferrer" target="_blank">${esc(d.website)}</a></dd>` : ''}
         </dl></section>
@@ -1230,13 +1235,10 @@ const freqRows = (fs) => {
 };
 const ulsUrl = (usi) => `https://wireless2.fcc.gov/UlsApp/UlsSearch/license.jsp?licKey=${encodeURIComponent(usi)}`;
 // the radio licenses card on a department page
-function radioCard(r) {
-  if (!r) return '';
-  const L = r.licenses || [];
-  const asOf = r.file_time ? ` FCC file of ${new Date(r.file_time * 1000).toLocaleDateString('en-US', { dateStyle: 'medium' })}.` : '';
-  if (!L.length) return `<section class="fd-card" id="radio"><h2 class="fd-card-h">Radio licenses (FCC)</h2>
-    <p class="fd-card-sub">${r.file_time ? 'No active FCC license found in this department\'s name or at its stations. Many departments use their county\'s dispatch and fireground frequencies instead of holding their own.' : 'FCC licenses haven\'t been loaded yet.'}${asOf}</p></section>`;
-  const one = (l) => `<div class="fd-lic">
+const fccAsOf = (r) => r && r.file_time ? ` FCC file of ${new Date(r.file_time * 1000).toLocaleDateString('en-US', { dateStyle: 'medium' })}.` : '';
+const radioNote = '<p class="fd-muted" style="font-size:12px;margin-top:10px">The FCC lists frequencies, use, mode and power. Channel names (like “Fire Ops”) and tones (CTCSS/DPL) aren\'t part of the license.</p>';
+function licHtml(l) {
+  return `<div class="fd-lic">
       <h3><a href="${ulsUrl(l.usi)}" target="_blank" rel="noopener noreferrer" title="Open the license in the FCC's ULS">${esc(l.call_sign)} ↗</a>
         <span class="fd-muted">${esc(l.name)}</span></h3>
       <p class="fd-card-sub">${esc(l.service_label || l.service || '')}${l.expire ? ` · expires ${esc(l.expire)}` : ''}${l.lat != null ? ` · transmitter ${gpsHtml(l.lat, l.lon)}` : ''}${l.how === 'site' ? ' · <span title="The licensee name differs from the department\'s, but a transmitter is at one of its stations">matched by transmitter location</span>' : ''}</p>
@@ -1244,10 +1246,37 @@ function radioCard(r) {
         ${freqRows(l.freqs).map((f) => `<tr><td class="num">${(+f.mhz).toFixed(4)}</td><td title="${esc(f.classes)}">${esc(f.uses)}</td><td title="${esc(f.emissions)}">${esc(f.modes || '—')}</td><td class="num">${f.watts != null ? fmt(f.watts) : '—'}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="fd-muted">No frequencies listed.</p>'}
     </div>`;
-  const note = '<p class="fd-muted" style="font-size:12px;margin-top:10px">The FCC lists frequencies, use, mode and power. Channel names (like “Fire Ops”) and tones (CTCSS/DPL) aren\'t part of the license.</p>';
+}
+// The county government's licenses: its 911 / emergency ones shown, the rest folded away
+function countyRadioCard(r, name) {
+  if (!r) return '';
+  const L = r.licenses || [], em = L.filter((l) => l.how === '911'), other = L.filter((l) => l.how !== '911');
+  const head = `<section class="fd-card" id="radio"><h2 class="fd-card-h">County radio licenses (FCC)</h2>`;
+  if (!r.loaded) return head + `<p class="fd-card-sub">The county government's licenses are read from the next FCC file; the nightly refresh downloads it.</p></section>`;
+  if (!L.length) return head + `<p class="fd-card-sub">No active license found in ${esc(name)}'s government's name.${fccAsOf(r)}</p></section>`;
+  return head + `<p class="fd-card-sub">Active licenses held by the ${esc(name)} government, from the FCC Universal Licensing System.
+      ${em.length ? `First, the ${em.length} whose licensee name says 911, emergency communications, emergency management, fire or sheriff.` : 'None of them names 911 or emergency communications, so the 911 center\'s licenses are likely among these, under the county\'s plain name.'}${fccAsOf(r)}</p>
+    ${em.map(licHtml).join('')}
+    ${other.length ? `<details class="fd-details"><summary>${em.length ? `${other.length} more under the county's plain name (its 911 center may hold some of these too)` : `Show the ${other.length} licenses`}</summary>${other.map(licHtml).join('')}</details>` : ''}
+    ${radioNote}</section>`;
+}
+// What a county's departments told NERIS about the 911 center that dispatches them
+function psapCard(p, name) {
+  if (!p || !p.departments) return '';
+  const rows = p.fields.map((f) => `<tr><th scope="row">${esc(f.label)}</th><td>${f.counts.map((c) => `${esc(c.value)} <b>${fmt(c.n)}</b>`).join(' · ') || '—'}${f.blank ? ` <span class="fd-muted">· didn't say ${fmt(f.blank)}</span>` : ''}</td></tr>`).join('');
+  return `<section class="fd-card"><h2 class="fd-card-h">911 and dispatch</h2>
+    <p class="fd-card-sub">What ${esc(name)}'s ${fmt(p.departments)} departments told NERIS about the 911 center that dispatches them; ${fmt(p.answered)} answered at least one question. These are each department's own answers, so departments dispatched by the same center can disagree.</p>
+    <table class="fd-table fd-psap"><tbody>${rows}</tbody></table></section>`;
+}
+function radioCard(r) {
+  if (!r) return '';
+  const L = r.licenses || [];
+  const asOf = fccAsOf(r);
+  if (!L.length) return `<section class="fd-card" id="radio"><h2 class="fd-card-h">Radio licenses (FCC)</h2>
+    <p class="fd-card-sub">${r.file_time ? 'No active FCC license found in this department\'s name or at its stations. Many departments use their county\'s dispatch and fireground frequencies instead of holding their own.' : 'FCC licenses haven\'t been loaded yet.'}${asOf}</p></section>`;
   return `<section class="fd-card" id="radio"><h2 class="fd-card-h">Radio licenses (FCC)</h2>
     <p class="fd-card-sub">Active licenses held in this department's name (or by a licensee with a transmitter at one of its stations), from the FCC Universal Licensing System.${asOf}</p>
-    ${L.map(one).join('')}${note}</section>`;
+    ${L.map(licHtml).join('')}${radioNote}</section>`;
 }
 // where a department page's figures come from
 function deptSources(meta, d, data) {

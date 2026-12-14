@@ -1,9 +1,9 @@
-"""FCC radio licenses held by fire departments.
+"""FCC radio licenses held by fire departments, and by county governments (their 911 centers).
 
 Source: the FCC Universal Licensing System's weekly public file of private land mobile licenses
-(l_LMpriv.zip, about 425 MB), which includes the Public Safety Pool. The FCC's server refuses
-automated downloads, so the file is downloaded by hand and copied into the FCC folder. Only active licenses whose
-licensee is a fire organization in a loaded state are kept, with their transmitter locations and
+(l_LMpriv.zip, about 425 MB), which includes the Public Safety Pool. The nightly refresh downloads it
+with curl twice a year (or a copy can be dropped into the FCC folder). Only active licenses whose
+licensee is a fire organization or a county government in a loaded state are kept, with their transmitter locations and
 frequencies. Contact names, phone numbers and emails in the file are never read.
 
 A license is matched to a NERIS department when
@@ -13,6 +13,12 @@ A license is matched to a NERIS department when
     headquarters or a station (or, when there are no locations to compare, its city is the
     department's, or no other department in the state has that name), or
   - one of its fixed transmitters is within SITE_M of one of the department's stations.
+
+A license belongs to a county when its licensee is the county government by name ("ULSTER, COUNTY OF",
+"County of Dutchess", "Cayuga County 911 Communications"), not a school, college or business that
+carries the county's name. Those whose name says 911, emergency communications, dispatch,
+emergency management, fire (the county fire coordinator) or sheriff are marked as the 911 / emergency group; many counties hold their 911
+center's licenses under the plain county name, so the rest are kept too.
 """
 
 import io
@@ -29,6 +35,39 @@ SITE_M = 200
 
 _FIREWORDS = re.compile(r"\b(FIRE|HOSE|ENGINE|LADDER|F\s?D|FIREMEN|FIREMENS|FIREMAN)\b")
 _PUNCT = re.compile(r"[^A-Z0-9 ]+")
+LOADER = "2"   # bump when read() keeps more: the next refresh then reads the FCC file again
+_NOT_GOV = re.compile(r"\b(BOCES|COLLEGE|UNIVERSITY|SCHOOLS?|SCHOOL DISTRICT|RESOURCE RECOVERY|AGRICULTURAL|SOCIETY|"
+                      r"ASSOCIATION|ASSN|INC|CORP|CORPORATION|LLC|LTD|CLUB|HOSPITAL|MEDICAL CENTER|CHAMBER|"
+                      r"RAILROAD|COUNTRY|PARAMEDICS|AMBULANCE|AUTHORITY|EDUCATION|COOP|COOPERATIVE)\b")
+_EMERG = re.compile(r"\b(911|9 1 1|E911|EMERGENCY|DISPATCH|PSAP|COMMUNICATIONS? CENTER|FIRE|MUTUAL AID|EMO|OEM|EMS|SHERIFFS?)\b")
+
+
+def county_matchers(states, counties, state_fips):
+    """{state: [(regex, fips5)]}: a county government's names as licensees write them."""
+    out = {}
+    for st in states:
+        sf = state_fips[st]
+        for cf, cname in counties.get(sf, {}).items():
+            m = re.fullmatch(r"(.+?) (County|Parish|Borough)", cname)
+            if not m:
+                continue
+            base, word = _PUNCT.sub(" ", m.group(1).upper()).split(), m.group(2).upper()
+            alts = {" ".join(base)} | {" ".join("SAINT" if w == "ST" else w for w in base)}
+            alt = "|".join(re.escape(a) for a in sorted(alts))
+            rx = re.compile(rf"^(THE )?({word} OF ({alt})\b|({alt}) {word}\b)")
+            out.setdefault(st, []).append((rx, sf + cf))
+    return out
+
+
+def county_of(name, st, matchers):
+    """(fips5, '911' or 'other') when the licensee is a county government, else None."""
+    n = " ".join(_PUNCT.sub(" ", name.upper()).split())
+    if _NOT_GOV.search(n):
+        return None
+    for rx, fips in matchers.get(st, ()):
+        if rx.search(n):
+            return fips, "911" if _EMERG.search(n) else "other"
+    return None
 _GENERIC = set("""FIRE FIREMEN FIREMENS FIREMAN DISTRICT DIST DEPARTMENT DEPT DEPTS CO COMPANY COMPANIES CORP CORPORATION
 INC INCORPORATED VOLUNTEER VOLUNTEERS VOL VOLS THE OF TOWN TOWNSHIP VILLAGE CITY HOSE ENGINE LADDER HOOK AND NO NUMBER
 ASSOCIATION ASSN ASSOC FD F D BOARD COMMISSIONERS COMMISSIONER COMM COMMISSION PROTECTION SERVICE SERVICES INC LLC
@@ -105,16 +144,21 @@ def _dms(d, m, s, h):
     return -v if h in ("S", "W") else v
 
 
-def read(zip_path, states):
-    """Active licenses of fire organizations in `states`:
-    {usi: {call_sign, name, city, state, service, grant, expire, sites: [(lat, lon, city)], freqs: [...]}}"""
+def read(zip_path, states, counties=None):
+    """Active licenses of fire organizations, and of county governments when `counties` (from
+    county_matchers) is given, in `states`:
+    {usi: {call_sign, name, city, state, service, grant, expire, sites: [(lat, lon, city)], freqs: [...],
+           county: (fips5, kind) or None}}"""
     states = set(states)
+    counties = counties or {}
     z = zipfile.ZipFile(zip_path)
     lic = {}
     for r in _rows(z, "EN.dat"):
         # the licensee row only (entity type L); its name, city and state
-        if len(r) > 17 and r[5] == "L" and r[17] in states and _FIREWORDS.search(_PUNCT.sub(" ", r[7].upper())):
-            lic[r[1]] = {"name": r[7].strip(), "city": r[16].strip().title(), "state": r[17]}
+        if len(r) > 17 and r[5] == "L" and r[17] in states:
+            cty = county_of(r[7], r[17], counties)
+            if cty or _FIREWORDS.search(_PUNCT.sub(" ", r[7].upper())):
+                lic[r[1]] = {"name": r[7].strip(), "city": r[16].strip().title(), "state": r[17], "county": cty}
     for r in _rows(z, "HD.dat"):
         u = lic.get(r[1])
         if u is not None:
@@ -229,10 +273,14 @@ def refresh(db, states, folder, log=print, zip_path=None):
     zip_path = zip_path or (os.path.join(folder, "l_LMpriv.zip") if folder else None)
     if zip_path and os.path.exists(zip_path):
         when = os.path.getmtime(zip_path)
-        if not (done and float(done[0]) >= when and set(states) <= have):
+        loader = db.execute("SELECT value FROM fcc_meta WHERE key='loader'").fetchone()
+        if not (done and float(done[0]) >= when and set(states) <= have and loader and loader[0] == LOADER):
             return _load_from(db, states, zip_path, log, when)
     age = (time.time() - float(done[0])) / 86400 if done else None
-    if age is not None and age < MAX_AGE_DAYS and set(states) <= have:
+    loader = db.execute("SELECT value FROM fcc_meta WHERE key='loader'").fetchone()
+    if loader is None or loader[0] != LOADER:
+        log("FCC: this version also keeps county 911 licenses; reading a fresh FCC file")
+    elif age is not None and age < MAX_AGE_DAYS and set(states) <= have:
         log(f"FCC: licenses are from a file {age:.0f} days old; the next download is at {MAX_AGE_DAYS} days")
         return True
     tmp = _download(db, log)
@@ -248,6 +296,7 @@ def _load_from(db, states, path, log, when):
     ok = _load(db, states, path, log)
     if ok:
         db.execute("INSERT OR REPLACE INTO fcc_meta VALUES ('file_time', ?)", (str(when),))
+        db.execute("INSERT OR REPLACE INTO fcc_meta VALUES ('loader', ?)", (LOADER,))
         db.commit()
     return ok
 
@@ -276,17 +325,24 @@ def _download(db, log):
 def _load(db, states, zip_path, log):
     try:
         log(f"FCC: reading licenses for {', '.join(sorted(states))} ...")
-        lic = read(zip_path, states)
-        log(f"  {len(lic)} active fire-organization licenses")
+        from . import store
+        lic = read(zip_path, states, county_matchers(states, store.COUNTIES, {s: store.STATES[s][0] for s in states}))
+        log(f"  {sum(1 for L in lic.values() if not L['county'])} active fire-organization licenses, "
+            f"{sum(1 for L in lic.values() if L['county'])} county-government licenses")
         rows = []
         for st in states:
             depts = [dict(zip(("neris_id", "name", "city", "lat", "lon"), r)) for r in db.execute(
                 "SELECT neris_id, name, city, lat, lon FROM departments WHERE state=?", (st,))]
             stations = db.execute("""SELECT s.department_neris_id, s.lat, s.lon FROM stations s
                                      JOIN departments d ON d.neris_id = s.department_neris_id WHERE d.state=?""", (st,)).fetchall()
-            m = match({k: v for k, v in lic.items() if v["state"] == st}, depts, stations)
+            # a county license goes through the department match too: county-run fire agencies
+            # (Suffolk County Fire, Rescue and Emergency Services) are NERIS departments themselves
+            # (only those with a fire word in the name, as for any license; "ULSTER, COUNTY OF" is not a department)
+            m = match({k: v for k, v in lic.items() if v["state"] == st and _FIREWORDS.search(_PUNCT.sub(" ", v["name"].upper()))},
+                      depts, stations)
             log(f"  {st}: {len(m)} licenses matched to {len({x[0] for x in m})} departments")
             rows += [(st, *x) for x in m]
+        crow = [(L["state"], L["county"][0], usi, L["county"][1]) for usi, L in lic.items() if L["county"]]
     except Exception as e:   # noqa: BLE001 - an extra; keep what was there
         log(f"  FCC licenses skipped: {e}")
         return False
@@ -295,7 +351,8 @@ def _load(db, states, zip_path, log):
         db.execute(f"DELETE FROM fcc_freq WHERE usi IN (SELECT usi FROM fcc_license WHERE state IN ({q}))", tuple(states))
         db.execute(f"DELETE FROM fcc_license WHERE state IN ({q})", tuple(states))
         db.execute(f"DELETE FROM dept_fcc WHERE state IN ({q})", tuple(states))
-        for st, nid, usi, how in rows:
+        db.execute(f"DELETE FROM county_fcc WHERE state IN ({q})", tuple(states))
+        def put(usi, st):
             L = lic[usi]
             site = L["sites"][0] if L["sites"] else (None, None, None)
             db.execute("INSERT OR REPLACE INTO fcc_license VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -303,5 +360,10 @@ def _load(db, states, zip_path, log):
                         site[0], site[1], len(L["sites"])))
             db.executemany("INSERT OR REPLACE INTO fcc_freq VALUES (?,?,?,?,?)",
                            [(int(usi), f["mhz"], f["class"], f["watts"], f["emission"]) for f in L["freqs"]])
+        for st, nid, usi, how in rows:
+            put(usi, st)
             db.execute("INSERT OR REPLACE INTO dept_fcc VALUES (?,?,?,?)", (nid, int(usi), how, st))
+        for st, fips, usi, kind in crow:
+            put(usi, st)
+            db.execute("INSERT OR REPLACE INTO county_fcc VALUES (?,?,?,?)", (fips, int(usi), kind, st))
     return True
