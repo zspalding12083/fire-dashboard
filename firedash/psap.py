@@ -46,7 +46,7 @@ def read(path, states):
         text = f.read().decode("utf-8-sig", errors="replace")
     rows = csv.reader(io.StringIO(text))
     header = next(rows, [])
-    for _ in range(5):   # a title line or two can come before the header
+    for _ in range(40):   # a title and a legend of change codes come before the header
         if {"state", "county"} <= set(_columns(header)):
             break
         header = next(rows, [])
@@ -60,8 +60,8 @@ def read(path, states):
     out = []
     for r in rows:
         st = get(r, "state").upper()
-        if st not in want or not get(r, "name"):
-            continue
+        if st not in want or not get(r, "name") or get(r, "change").upper() == "O":
+            continue   # O: orphaned, no longer answers 911 calls
         out.append((st, get(r, "id") or None, get(r, "name"), by_name[st].get(_county_key(get(r, "county"))),
                     get(r, "city").title() or None, get(r, "change") or None, get(r, "modified") or None))
     return out

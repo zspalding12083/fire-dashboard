@@ -1279,7 +1279,7 @@ function psapCard(p, name, C = {}) {
   C.centers = C.centers || [];
   const rows = p.fields.map((f) => `<tr><th scope="row">${esc(f.label)}</th><td>${f.counts.map((c) => `${esc(c.value)} <b>${fmt(c.n)}</b>`).join(' · ') || '—'}${f.blank ? ` <span class="fd-muted">· didn't say ${fmt(f.blank)}</span>` : ''}</td></tr>`).join('');
   const reg = C.loaded ? (C.centers.length ? `<p class="fd-card-sub"><b>911 centers in the FCC registry:</b></p><ul class="fd-psapreg">${C.centers.map((c) =>
-      `<li><b>${esc(c.name)}</b>${c.city ? ', ' + esc(c.city) : ''}${c.psap_id ? ` <span class="fd-muted">(FCC PSAP ${esc(c.psap_id)})</span>` : ''}</li>`).join('')}</ul>`
+      `<li><b>${esc(c.name)}</b>${c.city ? ', ' + esc(c.city) : ''}${/\bS\b/i.test(c.change || '') ? ' (secondary: takes calls passed on by a primary center)' : ''}${c.psap_id ? ` <span class="fd-muted">(FCC PSAP ${esc(c.psap_id)})</span>` : ''}</li>`).join('')}</ul>`
       : '<p class="fd-card-sub">The FCC\'s 911 registry lists no center in this county; its calls are likely answered by a neighboring or regional center.</p>') : '';
   return `<section class="fd-card"><h2 class="fd-card-h">911 and dispatch</h2>${reg}
     <p class="fd-card-sub">What ${esc(name)}'s ${fmt(p.departments)} departments told NERIS about the 911 center that dispatches them; ${fmt(p.answered)} answered at least one question. These are each department's own answers, so departments dispatched by the same center can disagree.</p>
