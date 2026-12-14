@@ -1066,7 +1066,7 @@ async function viewDept(id, month, hyear) {
   const aidRec = X.aid.filter((a) => /received/i.test(a.label)).reduce((a, x) => a + x.n, 0);
   const placeholderCount = data.stations.filter((x) => x.placeholder && !x.log_only).length;
   V.innerHTML = header(meta, d.department,
-    `${esc(d.type || 'Fire')} department in ${data.coverage && data.coverage.hq ? `<a href="#/muni/${data.coverage.hq.geoid}">${esc(data.coverage.hq.label)}</a>` : esc(titleCase(d.city || ''))}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`, '', up) +
+    `${esc(d.type || 'Fire')} department in ${data.coverage && data.coverage.hq ? `<a href="#/muni/${data.coverage.hq.geoid}">${esc(data.coverage.hq.label)}</a>` : esc(titleCase(d.city || ''))}${d.county ? ', ' + (d.fips ? `<a href="#/county/${esc(d.fips)}">${esc(d.county)}</a>` : esc(d.county)) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`, '', up) +
     `<div class="fd-grid2">
       <section class="fd-card"><h2 class="fd-card-h">Department profile</h2><p class="fd-card-sub">From the department's own NERIS profile</p>
         <dl class="fd-kv">
