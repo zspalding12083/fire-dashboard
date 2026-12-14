@@ -61,6 +61,11 @@ def _addr_key(a):
     return re.sub(r"[^a-z0-9]", "", (a or "").lower())
 
 
+# A station entry some departments keep to record calls 911 never dispatched (ones they went to
+# check on their own). Real use, but not a building, so it isn't counted as a station.
+LOG_ONLY = re.compile(r"non[\s-]*dispatch|self[\s-]*(initiated|dispatch)", re.I)
+
+
 def is_placeholder(station):
     name, addr = station["station_name"] or "", (station["address"] or "").strip()
     return bool(PLACEHOLDER.search(name)) or bool(re.fullmatch(r"\d{5}(-\d{4})?", addr))
@@ -642,7 +647,8 @@ def department(db, neris_id, month=None):
         stations.append({"name": s["station_name"], "address": s["address"], "city": s["city"],
                          "town": s["town"], "town_geoid": s["muni"], "lon": s["lon"], "lat": s["lat"],
                          "units": units_by_station.get(s["neris_id"], 0) or (s["unit_count"] or 0),
-                         "placeholder": is_placeholder(s)})
+                         "placeholder": is_placeholder(s),
+                         "log_only": bool(LOG_ONLY.search(s["station_name"] or ""))})
     unit_types = [{"label": human(r["type"]), "n": r["n"]} for r in v.q(
         "SELECT type, count(*) n FROM units WHERE department_neris_id=? GROUP BY 1 ORDER BY 2 DESC", neris_id)]
     summ = station_summary(v.q("SELECT * FROM stations WHERE department_neris_id=?", neris_id),

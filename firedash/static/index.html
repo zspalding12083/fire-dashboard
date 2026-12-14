@@ -99,6 +99,10 @@ tr[tabindex]{cursor:pointer}
 @media (max-width:420px){.fd-kv{grid-template-columns:minmax(0,1fr)}.fd-kv dt{margin-top:6px}}
 .fd-muted{color:var(--muted)}
 .fd-strike{text-decoration:line-through;color:var(--muted)}
+.fd-band{fill:var(--line);fill-opacity:.45}
+.fd-band-edge{stroke:var(--muted);stroke-dasharray:2 3;stroke-opacity:.6}
+.fd-band-label{font-size:11px;fill:var(--muted)}
+.fd-logonly{display:block;font-size:12px;color:var(--muted)}
 .fd-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .fd-tools{display:flex;align-items:center;gap:12px;flex:1 1 320px;justify-content:flex-end}
 .fd-search{position:relative;flex:1 1 280px;max-width:420px}
@@ -281,9 +285,10 @@ function coverage(host, months, depts, val, hrefOf) {
 
 // Vertical stacked bars by incident category. data: [{key, label, long, by_type:{cat:n}}]
 // order/color: the category order and color function (NERIS categories by default).
-function stackedBars(host, data, { selected, onPick, order = CATS, color = catColor, pickHint = 'Click to show this month', H = 220 } = {}) {
+function stackedBars(host, data, { selected, onPick, order = CATS, color = catColor, pickHint = 'Click to show this month', H = 220, bands = null } = {}) {
   host.replaceChildren();
-  const W = widthOf(host), m = { l: 44, r: 6, t: 8, b: 22 };
+  const W = widthOf(host), m = { l: 44, r: 6, t: bands ? 22 : 8, b: 22 };
+  if (bands) H += 14;
   const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': 'Stacked bar chart of incidents by category' }, host);
   const totals = data.map((d) => Object.values(d.by_type).reduce((a, b) => a + b, 0));
   const max = Math.max(1, ...totals);
@@ -295,6 +300,14 @@ function stackedBars(host, data, { selected, onPick, order = CATS, color = catCo
     const t = el('text', { x: m.l - 6, y: y(v), dy: '0.35em', 'text-anchor': 'end' }, svg); t.textContent = fmt(v);
   }
   const bw = (W - m.l - m.r) / data.length, barW = Math.min(46, bw * 0.7);
+  // bands: [{from, to (data indexes), label, short, shade}]: a shaded stretch of years and its name above the plot
+  (bands || []).forEach((b) => {
+    const x1 = m.l + b.from * bw, x2 = m.l + (b.to + 1) * bw;
+    if (b.shade) el('rect', { x: x1, y: m.t - 14, width: x2 - x1, height: H - m.b - m.t + 14, class: 'fd-band' }, svg);
+    if (b.from > 0) el('line', { x1, x2: x1, y1: m.t - 14, y2: H - m.b, class: 'fd-band-edge' }, svg);
+    const text = [b.label, b.short].find((t) => t && t.length * 6.2 + 8 <= x2 - x1);
+    if (text) { const t = el('text', { x: x1 + 4, y: m.t - 4, class: 'fd-band-label' }, svg); t.textContent = text; }
+  });
   const tp = tip(host);
   data.forEach((d, i) => {
     const x0 = m.l + i * bw + (bw - barW) / 2;
@@ -443,6 +456,12 @@ function foldCats(by) { const o = {}; for (const [k, v] of Object.entries(by)) o
 
 // Yearly bars: NFIRS years by category, then the NERIS year as one muted bar.
 // Narrow bars (decades of years) label every fifth year so the labels never run together.
+// 1980–2000: NFIRS 4.1 files, fires only. 2001–2003: all call types, from fewer departments.
+// 2004–2013: the public files hold only fires and hazardous conditions. 2014–2025: all call types.
+const nfirsEra = (yr) => yr <= 2000 ? { k: 'fire', label: 'Fires only', short: 'Fires', shade: true, note: 'this year\'s file holds fires only' }
+  : yr <= 2003 ? { k: 'early', label: 'All call types', short: 'All', note: 'all call types, but from fewer departments than later years' }
+  : yr <= 2013 ? { k: 'firehaz', label: 'Fires and hazards only', short: 'Fires+haz', shade: true, note: 'this year\'s file holds fires and hazardous conditions only' }
+  : { k: 'all', label: 'All call types', short: 'All', note: '' };
 const yearLabel = (y) => (bw) => bw > 34 ? String(y) : bw > 22 ? "'" + String(y).slice(2) : y % 5 === 0 ? (bw * 5 > 34 ? String(y) : "'" + String(y).slice(2)) : '';
 function historyBars(host, hist, nerisYear, nerisTotal, opts = {}) {
   const have = new Map(hist.years.map((y) => [y.year, y]));
@@ -451,11 +470,23 @@ function historyBars(host, hist, nerisYear, nerisTotal, opts = {}) {
   // every year in the range gets a slot, so a gap (years with no file loaded) shows as a gap
   for (let yr = first; yr <= last; yr++) {
     const y = have.get(yr);
-    data.push(y ? { key: String(yr), label: yearLabel(yr), long: `${yr} (NFIRS${yr < 1999 ? ', fires only' : ''})`, by_type: foldCats(y.by_cat) }
+    data.push(y ? { key: String(yr), label: yearLabel(yr), long: `${yr} (NFIRS${nfirsEra(yr).note ? '; ' + nfirsEra(yr).note : ''})`, by_type: foldCats(y.by_cat) }
                 : { key: String(yr), label: yearLabel(yr), long: `${yr}`, by_type: {}, note: 'No NFIRS file loaded for this year', disabled: true });
   }
   if (nerisYear && nerisTotal) data.push({ key: String(nerisYear), label: yearLabel(nerisYear), long: `${nerisYear} so far (NERIS)`, by_type: { [NERIS_CAT]: nerisTotal }, note: 'Different system and categories; partial year' });
-  stackedBars(host, data, { order: [...HCATS, NERIS_CAT], color: histColor, pickHint: 'Click to see this year by month', ...opts });
+  const bands = [];
+  data.forEach((d, i) => {
+    const e = +d.key >= 2026 ? { k: 'neris', label: 'NERIS', short: '' } : nfirsEra(+d.key);
+    const b = bands[bands.length - 1];
+    if (b && b.k === e.k) b.to = i; else bands.push({ ...e, from: i, to: i });
+  });
+  stackedBars(host, data, { order: [...HCATS, NERIS_CAT], color: histColor, pickHint: 'Click to see this year by month', bands, ...opts });
+  const shaded = bands.filter((b) => b.shade).map((b) => `only ${b.k === 'fire' ? 'fires' : 'fires and hazardous conditions'} (${data[b.from].key}–${data[b.to].key})`);
+  if (shaded.length) {
+    const p = document.createElement('p'); p.className = 'fd-note';
+    p.textContent = `Shaded years: FEMA's public NFIRS files for those years hold ${shaded.join(', or ')}, so other kinds of calls are missing. The jumps in 2001 and 2014 come from what the files hold, not from more calls.`;
+    host.append(p);
+  }
 }
 // A category the whole state sent nothing for that year reads "not reported", not 0.
 function catCell(k) {
@@ -491,7 +522,7 @@ function historyYears({ H, scope, nerisYear, nerisTotal, initial, onChange = nul
     h.textContent = `${hy} by month`;
     if (!data || String(data.year) !== hy) { sub.textContent = 'Loading…'; body.innerHTML = ''; return; }
     const total = data.months.reduce((a, m) => a + m.incidents, 0);
-    sub.textContent = `${fmt(total)} NFIRS incidents in ${hy}${+hy < 1999 ? ' (this release holds fires only)' : ''}. ${closeHint}`;
+    sub.textContent = `${fmt(total)} NFIRS incidents in ${hy}${nfirsEra(+hy).note ? ' (' + nfirsEra(+hy).note + ')' : ''}. ${closeHint}`;
     body.innerHTML = `<div class="fd-grid2" style="margin:0"><div>${legendCats(HCATS, HCATS, hColor)}<div id="hy-chart"></div></div><div id="hy-tbl"></div></div>
       <p class="fd-card-sub" style="margin-top:14px"><b>Most common incident types in ${hy}</b></p><div id="hy-types"></div>`;
     stackedMonths($('#hy-chart'), data.months.map((m) => ({ month: m.month, by_type: foldCats(m.by_cat) })), { order: HCATS, color: hColor });
@@ -570,7 +601,7 @@ function coverageRows(c) {
     <dt>District covers</dt><dd>${rows || '<span class="fd-muted">No jurisdiction boundary in NERIS</span>'}${rows ? '<div class="fd-muted" style="font-size:12px">How much of each town\'s land its NERIS jurisdiction covers, and how much of the jurisdiction is in that town (rivers and lakes left out)</div>' : ''}</dd>
     ${c.places && c.places.length ? `<dt>Places in its district</dt><dd>${c.places.map((p) => esc(hamletLabel(p.name, p.town)) + (p.share != null && p.share < 0.9 ? ` <span class="fd-muted">(part, ${pctText(p.share)} of ZIP ${esc(p.zip)})</span>` : '')).join(', ')}<div class="fd-muted" style="font-size:12px">Named hamlets and villages in its NERIS jurisdiction, from federal data: its NERIS boundary (U.S. Fire Administration), USGS place names and Census ZIP code areas. A hamlet with its own post office is measured by its ZIP code area, so it can be shared.</div></dd>` : ''}`;
 }
-const historyNote = `NFIRS (the National Fire Incident Reporting System) was the national system until NERIS replaced it in January 2026. Its categories differ from NERIS's, so the ${'2026'} bar is shown in gray as a single total. Reporting to NFIRS was voluntary in many places, and what a state passed on changed over the years: some sent only fires, or fires and hazards, in early years (New York sent EMS calls only from 2014), and the 1980s–1990s releases (NFIRS 4.1) hold fires only. So a low year, or a missing category, can mean missing reports rather than fewer calls. A department's own call log is often higher than its NFIRS count: NFIRS holds only the reports that reached FEMA, and whole months are sometimes missing. Response time is alarm to first arrival, where both were recorded.`;
+const historyNote = `NFIRS (the National Fire Incident Reporting System) was the national system until NERIS replaced it in January 2026. Its categories differ from NERIS's, so the ${'2026'} bar is shown in gray as a single total. What FEMA's public files hold changed over the years: 1980–2000 hold fires only; 2001–2003 hold all call types, but from fewer departments; 2004–2013 hold only fires and hazardous conditions; 2014–2025 hold all call types. So the jumps in 2001 and 2014 come from the files, not from more calls. Reporting to NFIRS was also voluntary in many places, so a low year, or a missing category, can mean missing reports rather than fewer calls. A department's own call log is often higher than its NFIRS count: NFIRS holds only the reports that reached FEMA, and whole months are sometimes missing. Response time is alarm to first arrival, where both were recorded.`;
 const noHistory = () => `<section class="fd-card"><h2 class="fd-card-h">History before 2026</h2><p class="fd-card-sub">No NFIRS history is loaded for this ${'state'} yet. <a href="#/settings">Settings</a> explains how to add it.</p></section>`;
 
 // ---------- shared page bits ----------
@@ -900,7 +931,7 @@ async function viewCounty(fips, qy) {
     <details class="fd-details"><summary>About this data</summary>
       ${s.state === 'NY' ? `<p>NYS FDIDs come from the NYS DHSES Office of Fire Prevention and Control fire department directory, matched to NERIS by department name. ${nys.length ? 'In the state directory but not matched to NERIS: ' + esc(nys.join(', ')) + '.' : ''}</p>` : ''}
       ${H ? `<p>${historyNote} NFIRS departments are placed in this county by the county in their NFIRS listing or by their match to a NERIS department.</p>` : ''}
-      <p>"Stations" counts each department's NERIS station entries after dropping placeholders (such as "Non dispatched" or "Mutual Aid", or an address that is only a ZIP code) and duplicate entries at the same address. "With apparatus" counts stations with at least one unit assigned in NERIS; it is blank when the department hasn't assigned any units.</p>
+      <p>"Stations" counts each department's NERIS station entries after dropping placeholders (such as "Mutual Aid", or an address that is only a ZIP code), entries that aren't buildings (such as "Non dispatched", which a department may use to record calls 911 didn't dispatch) and duplicate entries at the same address. "With apparatus" counts stations with at least one unit assigned in NERIS; it is blank when the department hasn't assigned any units.</p>
       <p>"Months reported" counts the months with at least one incident. A department that reports nothing for a quiet month can look partial, and one with a reporting backlog can catch up later.</p></details>`;
   wireHome();
   const order = [...depts].sort((a, b) => b.incidents - a.incidents);
@@ -1013,7 +1044,7 @@ async function viewDept(id, month, hyear) {
   const ff = [d.volunteer_ff ? `${fmt(d.volunteer_ff)} volunteer` : '', d.career_ff ? `${fmt(d.career_ff)} career full-time` : '', d.career_pt ? `${fmt(d.career_pt)} career part-time` : ''].filter(Boolean).join(', ') || 'not listed';
   const aidGiven = X.aid.filter((a) => /given/i.test(a.label)).reduce((a, x) => a + x.n, 0);
   const aidRec = X.aid.filter((a) => /received/i.test(a.label)).reduce((a, x) => a + x.n, 0);
-  const placeholderCount = data.stations.filter((x) => x.placeholder).length;
+  const placeholderCount = data.stations.filter((x) => x.placeholder && !x.log_only).length;
   V.innerHTML = header(meta, d.department,
     `${esc(d.type || 'Fire')} department in ${data.coverage && data.coverage.hq ? `<a href="#/muni/${data.coverage.hq.geoid}">${esc(data.coverage.hq.label)}</a>` : esc(titleCase(d.city || ''))}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`, '', up) +
     `<div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
@@ -1129,7 +1160,14 @@ async function viewDept(id, month, hyear) {
     { k: 'aid', label: 'Mutual aid' },
   ], X.recent, { sortKey: 'time' });
   sortTable($('#tbl-stations'), [
-    { k: 'name', label: 'Station', wrap: true, render: (r) => { const sp = document.createElement('span'); sp.textContent = r.name; if (r.placeholder) sp.className = 'fd-strike'; return sp; } },
+    { k: 'name', label: 'Station', wrap: true, render: (r) => {
+      const sp = document.createElement('span'); sp.textContent = r.name;
+      if (r.log_only) {   // not a building: where the department files calls 911 never dispatched
+        const n = document.createElement('span'); n.className = 'fd-logonly';
+        n.textContent = 'Not a station: used to record calls 911 didn\'t dispatch, such as ones the department went to check on its own';
+        const box = document.createElement('div'); box.append(sp, n); return box;
+      }
+      if (r.placeholder) sp.className = 'fd-strike'; return sp; } },
     { k: 'address', label: 'Address', wrap: true, render: (r) => [r.address, titleCase(r.city || '')].filter(Boolean).join(', ') || '—' },
     { k: 'town', label: 'Location (map)', wrap: true, render: (r) => {
       const box = document.createElement('div');
@@ -1251,7 +1289,7 @@ async function viewSettings() {
       <h2 class="fd-card-h">History before 2026 (NFIRS)</h2>
       <p class="fd-card-sub">${files.length ? `${files.length} NFIRS file${files.length === 1 ? '' : 's'} found: ${esc(files.join(', '))}. Each is read for every loaded state, including states loaded later.` : 'No NFIRS files found yet.'}</p>
       <details class="fd-details"><summary>How to add NFIRS history</summary>
-        <p>FEMA publishes one national file per year on its <a href="https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data" target="_blank" rel="noopener noreferrer">NFIRS annual data page</a>. Download the "All Incidents" zip for each year you want (up to 2019 they are named usfa_nfirs_YEAR.zip, 2020–2025 nfirs_all_incident_pdr_YEAR.zip; 130 MB–1 GB each; files from 1999 and earlier use an older format and are skipped), copy them into <code>/srv/firedash/nfirs</code> on the server, and they are read at the next nightly refresh (or right away with <code>firedash nfirs-import</code>).</p></details>
+        <p>FEMA publishes one national file per year on its <a href="https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data" target="_blank" rel="noopener noreferrer">NFIRS annual data page</a>. Download the "All Incidents" zip for each year you want (up to 2019 they are named usfa_nfirs_YEAR.zip, 2020–2025 nfirs_all_incident_pdr_YEAR.zip; 130 MB–1 GB each; files from 1980–2000 use an older format that holds fires only), copy them into <code>/srv/firedash/nfirs</code> on the server, and they are read at the next nightly refresh (or right away with <code>firedash nfirs-import</code>).</p></details>
     </section>`;
 
   const sel = $('#set-state'), msg = $('#state-msg');
