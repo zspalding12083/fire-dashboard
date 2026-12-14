@@ -98,6 +98,8 @@ tr[tabindex]{cursor:pointer}
 .fd-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
 @media (max-width:420px){.fd-kv{grid-template-columns:minmax(0,1fr)}.fd-kv dt{margin-top:6px}}
 .fd-muted{color:var(--muted)}
+.fd-stack{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+.fd-stack>.fd-card{margin:0}
 .fd-card-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:6px 14px}
 .fd-show{font-size:13px;color:var(--muted);white-space:nowrap}
 .fd-strike{text-decoration:line-through;color:var(--muted)}
@@ -1062,7 +1064,10 @@ async function viewDept(id, month, hyear) {
           <dt>Radio licenses</dt><dd>${data.radio && data.radio.licenses.length ? `<a href="#radio" class="fd-jump">${data.radio.licenses.map((l) => esc(l.call_sign)).join(', ')}</a>` : '<span class="fd-muted">None found (FCC)</span>'}</dd>
           ${d.website ? `<dt>Website</dt><dd><a href="${esc(/^https?:\/\//i.test(d.website) ? d.website : 'https://' + d.website)}" rel="noopener noreferrer" target="_blank">${esc(d.website)}</a></dd>` : ''}
         </dl></section>
+      <div class="fd-stack">
       <section class="fd-card"><h2 class="fd-card-h">Stations in NERIS</h2><p class="fd-card-sub">${placeholderCount ? `${placeholderCount} placeholder ${placeholderCount === 1 ? 'entry is' : 'entries are'} struck through and not counted.` : 'As listed in NERIS.'}</p><div id="tbl-stations"></div></section>
+      ${radioCard(data.radio)}
+      </div>
     </div>
     <div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
         <option value="${meta.year}">${meta.year} so far (NERIS)</option>
@@ -1105,7 +1110,6 @@ async function viewDept(id, month, hyear) {
     </div>
     <div id="hy-home">${yearPanel()}</div>
     ${card('chart-htypes', `Most common incident types, ${H.years[0].year}–${H.years[H.years.length - 1].year}`, `All NFIRS years, top 15`)}` : `<section class="fd-card"><h2 class="fd-card-h">History before ${meta.year}</h2><p class="fd-card-sub">${d.nfirs_fdid ? 'No NFIRS incidents found for this department.' : 'This department isn\'t matched to an NFIRS department, or no NFIRS history is loaded for this state yet.'}</p></section>`}
-    ${radioCard(data.radio)}
     <section class="fd-card" id="recent-card"><div class="fd-card-top"><div><h2 class="fd-card-h">Most recent calls</h2>
       <p class="fd-card-sub" id="recent-sub"></p></div>
       <label class="fd-show">Show <select id="recent-n" aria-label="How many recent calls to show">${[10, 25, 50, 100, 0].map((n) =>
