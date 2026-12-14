@@ -98,6 +98,8 @@ tr[tabindex]{cursor:pointer}
 .fd-kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
 @media (max-width:420px){.fd-kv{grid-template-columns:minmax(0,1fr)}.fd-kv dt{margin-top:6px}}
 .fd-muted{color:var(--muted)}
+.fd-card-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:6px 14px}
+.fd-show{font-size:13px;color:var(--muted);white-space:nowrap}
 .fd-strike{text-decoration:line-through;color:var(--muted)}
 .fd-band{fill:var(--line);fill-opacity:.45}
 .fd-band-edge{stroke:var(--muted);stroke-dasharray:2 3;stroke-opacity:.6}
@@ -1047,7 +1049,22 @@ async function viewDept(id, month, hyear) {
   const placeholderCount = data.stations.filter((x) => x.placeholder && !x.log_only).length;
   V.innerHTML = header(meta, d.department,
     `${esc(d.type || 'Fire')} department in ${data.coverage && data.coverage.hq ? `<a href="#/muni/${data.coverage.hq.geoid}">${esc(data.coverage.hq.label)}</a>` : esc(titleCase(d.city || ''))}${d.county ? ', ' + esc(d.county) : ''}, ${esc(meta.state)}.${coverageLine(data.coverage)}${placesLine(data.coverage)} ${d.incidents_year ? `<b>${fmt(d.incidents_year)}</b> incidents reported to NERIS in ${meta.year}, in <b>${d.months_reported}</b> of ${meta.months.length} months.` : `No incidents reported to NERIS in ${meta.year} yet.`}`, '', up) +
-    `<div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
+    `<div class="fd-grid2">
+      <section class="fd-card"><h2 class="fd-card-h">Department profile</h2><p class="fd-card-sub">From the department's own NERIS profile</p>
+        <dl class="fd-kv">
+          <dt>NERIS ID</dt><dd>${esc(d.neris_id)}</dd>${meta.state === 'NY' ? `<dt>NYS FDID</dt><dd>${esc(d.nys_fdid || '—')}</dd>` : ''}<dt>NFIRS FDID</dt><dd>${esc(d.nfirs_fdid || '—')}</dd>
+          <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Mailing address</dt><dd>${esc([d.address, titleCase(d.city || '')].filter(Boolean).join(', ') || '—')}</dd>
+          <dt>GPS (headquarters)</dt><dd>${gpsHtml(d.lat, d.lon) || '<span class="fd-muted">Not on the NERIS map</span>'}</dd>${coverageRows(data.coverage)}
+          <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)} <span class="fd-muted">(the department's own figure in NERIS)</span></dd>
+          <dt>Population in its district</dt><dd>${data.coverage && data.coverage.census ? `${fmt(data.coverage.census.population)} people, ${fmt(data.coverage.census.housing_units)} housing units <span class="fd-muted">(2020 Census blocks inside its NERIS jurisdiction)</span>` : '<span class="fd-muted">No jurisdiction boundary in NERIS to count from</span>'}</dd>
+          <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
+          <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
+          <dt>Radio licenses</dt><dd>${data.radio && data.radio.licenses.length ? `<a href="#radio" class="fd-jump">${data.radio.licenses.map((l) => esc(l.call_sign)).join(', ')}</a>` : '<span class="fd-muted">None found (FCC)</span>'}</dd>
+          ${d.website ? `<dt>Website</dt><dd><a href="${esc(/^https?:\/\//i.test(d.website) ? d.website : 'https://' + d.website)}" rel="noopener noreferrer" target="_blank">${esc(d.website)}</a></dd>` : ''}
+        </dl></section>
+      <section class="fd-card"><h2 class="fd-card-h">Stations in NERIS</h2><p class="fd-card-sub">${placeholderCount ? `${placeholderCount} placeholder ${placeholderCount === 1 ? 'entry is' : 'entries are'} struck through and not counted.` : 'As listed in NERIS.'}</p><div id="tbl-stations"></div></section>
+    </div>
+    <div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
         <option value="${meta.year}">${meta.year} so far (NERIS)</option>
         ${[...H.years].reverse().map((y) => `<option value="${y.year}">${y.year} (NFIRS)</option>`).join('')}</select></label>` : ''}
       <div class="fd-chips" id="month-chips" role="group" aria-label="Show period"><button class="fd-chip" aria-pressed="${!month}" data-m="">All of ${meta.year}</button>${meta.months.map((m) =>
@@ -1079,7 +1096,6 @@ async function viewDept(id, month, hyear) {
       ${card('chart-agency', 'Other agencies on scene', 'Non-fire agencies recorded on calls')}
       ${card('chart-fire', 'Fire calls', X.fires.n ? `Building damage and smoke alarms on ${fmt(X.fires.n)} fire calls, where recorded` : 'No fire calls in this period')}
     </div>
-    <section class="fd-card"><h2 class="fd-card-h">Most recent calls</h2><p class="fd-card-sub">${esc(period)}, newest first (up to 100). NERIS Public has no addresses or narratives.</p><div id="tbl-recent"></div></section>
     </div>
     ${H ? `<h2 class="fd-section">History, ${H.years[0].year}–${H.years[H.years.length - 1].year} <span class="fd-muted">NFIRS, as ${esc(titleCase(H.fd.name || ''))}${H.fd.fdid ? ' (FDID ' + esc(H.fd.fdid) + ')' : ''}</span></h2>
     <p class="fd-note fd-limits"><b>What this history can show was limited by what was required to be recorded at the time.</b> ${historyNote}</p>
@@ -1089,22 +1105,12 @@ async function viewDept(id, month, hyear) {
     </div>
     <div id="hy-home">${yearPanel()}</div>
     ${card('chart-htypes', `Most common incident types, ${H.years[0].year}–${H.years[H.years.length - 1].year}`, `All NFIRS years, top 15`)}` : `<section class="fd-card"><h2 class="fd-card-h">History before ${meta.year}</h2><p class="fd-card-sub">${d.nfirs_fdid ? 'No NFIRS incidents found for this department.' : 'This department isn\'t matched to an NFIRS department, or no NFIRS history is loaded for this state yet.'}</p></section>`}
-    <div class="fd-grid2">
-      <section class="fd-card"><h2 class="fd-card-h">Department profile</h2><p class="fd-card-sub">From the department's own NERIS profile</p>
-        <dl class="fd-kv">
-          <dt>NERIS ID</dt><dd>${esc(d.neris_id)}</dd>${meta.state === 'NY' ? `<dt>NYS FDID</dt><dd>${esc(d.nys_fdid || '—')}</dd>` : ''}<dt>NFIRS FDID</dt><dd>${esc(d.nfirs_fdid || '—')}</dd>
-          <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Mailing address</dt><dd>${esc([d.address, titleCase(d.city || '')].filter(Boolean).join(', ') || '—')}</dd>
-          <dt>GPS (headquarters)</dt><dd>${gpsHtml(d.lat, d.lon) || '<span class="fd-muted">Not on the NERIS map</span>'}</dd>${coverageRows(data.coverage)}
-          <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)} <span class="fd-muted">(the department's own figure in NERIS)</span></dd>
-          <dt>Population in its district</dt><dd>${data.coverage && data.coverage.census ? `${fmt(data.coverage.census.population)} people, ${fmt(data.coverage.census.housing_units)} housing units <span class="fd-muted">(2020 Census blocks inside its NERIS jurisdiction)</span>` : '<span class="fd-muted">No jurisdiction boundary in NERIS to count from</span>'}</dd>
-          <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
-          <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
-          <dt>Radio licenses</dt><dd>${data.radio && data.radio.licenses.length ? `<a href="#radio" class="fd-jump">${data.radio.licenses.map((l) => esc(l.call_sign)).join(', ')}</a>` : '<span class="fd-muted">None found (FCC)</span>'}</dd>
-          ${d.website ? `<dt>Website</dt><dd><a href="${esc(/^https?:\/\//i.test(d.website) ? d.website : 'https://' + d.website)}" rel="noopener noreferrer" target="_blank">${esc(d.website)}</a></dd>` : ''}
-        </dl></section>
-      <section class="fd-card"><h2 class="fd-card-h">Stations in NERIS</h2><p class="fd-card-sub">${placeholderCount ? `${placeholderCount} placeholder ${placeholderCount === 1 ? 'entry is' : 'entries are'} struck through and not counted.` : 'As listed in NERIS.'}</p><div id="tbl-stations"></div></section>
-    </div>
     ${radioCard(data.radio)}
+    <section class="fd-card" id="recent-card"><div class="fd-card-top"><div><h2 class="fd-card-h">Most recent calls</h2>
+      <p class="fd-card-sub" id="recent-sub"></p></div>
+      <label class="fd-show">Show <select id="recent-n" aria-label="How many recent calls to show">${[10, 25, 50, 100, 0].map((n) =>
+        `<option value="${n}">${n ? n : 'All'}</option>`).join('')}</select></label></div>
+      <div id="tbl-recent"></div></section>
     ${deptSources(meta, d, data)}`;
   wireHome();
   V.querySelectorAll('.fd-chip[data-m]').forEach((b) => b.addEventListener('click', () => go(b.dataset.m || null)));
@@ -1130,6 +1136,7 @@ async function viewDept(id, month, hyear) {
     const card = $('#hy-card');
     if (card) (y ? $('#hy-top') : $('#hy-home')).append(card);
     $('#neris-now').hidden = !!y;
+    $('#recent-card').hidden = !!y;
     $('#month-chips').hidden = !!y;
     const sel = $('#dept-year');
     if (sel) sel.value = y || String(meta.year);
@@ -1151,14 +1158,25 @@ async function viewDept(id, month, hyear) {
     const tr = ev.target.closest('tbody tr'); if (!tr) return;
     const m = months.find((x) => monthName(x.month) === tr.cells[0].textContent); if (m) go(m.month);
   });
-  sortTable($('#tbl-recent'), [
+  // how many of the newest calls to list: the viewer's choice, kept in this browser
+  const recentN = $('#recent-n');
+  recentN.value = String([10, 25, 50, 100, 0].includes(settings.recent) ? settings.recent : 25);
+  const drawRecent = () => {
+    const n = +recentN.value, rows = n ? X.recent.slice(0, n) : X.recent;
+    const capped = X.recent.length < X.incidents;
+    $('#recent-sub').textContent = `${period}: the newest ${fmt(rows.length)} of ${fmt(X.incidents)} calls${!n && capped ? ` (the list stops at ${fmt(X.recent.length)})` : ''}. NERIS Public has no addresses or narratives.`;
+    sortTable($('#tbl-recent'), RECENT_COLS, rows, { sortKey: 'time' });
+  };
+  recentN.addEventListener('change', () => { settings.recent = +recentN.value; saveSettings(); drawRecent(); });
+  const RECENT_COLS = [
     { k: 'time', label: 'Call time' },
     { k: 'type', label: 'Type', wrap: true, render: (r) => swatch(catColor(r.category), r.type) },
     { k: 'location', label: 'Location type', wrap: true },
     { k: 'minutes', label: 'Minutes', num: true },
     { k: 'units', label: 'Units', num: true },
     { k: 'aid', label: 'Mutual aid' },
-  ], X.recent, { sortKey: 'time' });
+  ];
+  drawRecent();
   sortTable($('#tbl-stations'), [
     { k: 'name', label: 'Station', wrap: true, render: (r) => {
       const sp = document.createElement('span'); sp.textContent = r.name;

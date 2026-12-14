@@ -66,6 +66,9 @@ def _addr_key(a):
 LOG_ONLY = re.compile(r"non[\s-]*dispatch|self[\s-]*(initiated|dispatch)", re.I)
 
 
+RECENT_MAX = 500   # newest calls sent for a department page; the page shows 10 to all of these
+
+
 def is_placeholder(station):
     name, addr = station["station_name"] or "", (station["address"] or "").strip()
     return bool(PLACEHOLDER.search(name)) or bool(re.fullmatch(r"\d{5}(-\d{4})?", addr))
@@ -742,7 +745,7 @@ def department(db, neris_id, month=None):
             "location": human((r["location_use"] or "").split("||")[-1]) if r["location_use"] else None,
             "minutes": round(r["duration"] / 60) if r["duration"] else None,
             "units": r["units"], "aid": AID.get(r["aid_direction"]) if r["aid_direction"] not in (None, "NEITHER") else None,
-        } for r in sorted(rows, key=lambda r: r["call_local"], reverse=True)[:100]],
+        } for r in sorted(rows, key=lambda r: r["call_local"], reverse=True)[:RECENT_MAX]],
     }
     return {"meta": meta, "department": profile, "stations": stations, "unit_types": unit_types,
             "monthly": months_out, "detail": detail, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d)}
