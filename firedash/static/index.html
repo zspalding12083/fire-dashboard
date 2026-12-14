@@ -100,7 +100,16 @@ tr[tabindex]{cursor:pointer}
 .fd-muted{color:var(--muted)}
 .fd-psap th{text-align:left;font-weight:600;white-space:nowrap;vertical-align:top;width:1%}
 .fd-psap td{white-space:normal}
+.fd-psapreg{margin:0 0 10px;padding-left:18px}
 .fd-psaplist{margin:0;padding:0;list-style:none}
+.fd-popbars,.fd-ffbars{display:flex;align-items:flex-end;gap:10px;min-height:160px;margin-top:8px;overflow-x:auto}
+.fd-popbars>div,.fd-ffbars>div{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:52px;flex:1;max-width:96px}
+.fd-popbars i{display:block;width:70%;background:var(--primary);border-radius:4px 4px 0 0}
+.fd-ffstack{display:flex;flex-direction:column-reverse;width:70%;gap:2px}
+.fd-ffstack i{display:block;min-height:2px}
+.fd-ffstack i:last-child{border-radius:4px 4px 0 0}
+.fd-popval{font-size:12px;font-variant-numeric:tabular-nums}
+.fd-popyr{font-size:12px;color:var(--muted)}
 .fd-stack{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
 .fd-stack>.fd-card{margin:0}
 .fd-card-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:6px 14px}
@@ -126,7 +135,7 @@ tr[tabindex]{cursor:pointer}
 .fd-homelink{font-size:14px;white-space:nowrap;padding:3px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none}
 .fd-homelink:hover{background:var(--panel)}
 .fd-up{text-decoration:none;white-space:nowrap}
-html.fd-embed #btn-load,html.fd-embed .fd-admin{display:none}
+html.fd-embed #btn-load,html.fd-embed .fd-admin,html.fd-embed .fd-gear,html.fd-embed a[href="#/settings"]{display:none}
 .fd-hamtab th{cursor:default}.fd-hamtab tbody th{font-weight:600;color:var(--fg);text-align:left;white-space:nowrap;vertical-align:top}
 .fd-hamtab td{vertical-align:top}
 .fd-covers{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:2px 18px}.fd-covers li{white-space:nowrap}
@@ -805,6 +814,7 @@ async function viewState(st, qy) {
       ${tile('Volunteer firefighters', fmt(sum('volunteer_ff')), `plus ${fmt(sum('career_ff'))} career full-time`)}
       ${tile('Counties', fmt(C.filter((c) => c.departments).length), 'with NERIS departments')}
     </section>
+    <div class="fd-grid2">${popCard(data.census, `People in ${esc(SN)}`, 'Census counts.')}${ffCard(data.ff_hist, `Firefighters in ${esc(SN)}'s NERIS departments`)}</div>
     <div class="fd-grid2">
       ${card('chart-months', 'Incidents by month', `Statewide, by incident category`, legendCats(CATS))}
       ${card('chart-types', 'What departments respond to', `Statewide incidents in ${meta.year} by category`)}
@@ -925,6 +935,8 @@ async function viewCounty(fips, qy) {
       ${tile('Volunteer firefighters', fmt(sum('volunteer_ff')), `plus ${fmt(sum('career_ff'))} career full-time`)}
       ${tile('Stations with apparatus', fmt(sum('stations_with_apparatus')), `${fmt(sum('stations_listed'))} stations listed, placeholders removed`)}
     </section>
+    <div class="fd-grid2">${psapCard(data.psap, name, { loaded: data.psap_loaded, centers: data.psap_centers || [] })}${countyRadioCard(data.radio, name)}</div>
+    <div class="fd-grid2">${popCard(data.census, `People in ${esc(name)}`, 'Census counts.')}${ffCard(data.ff_hist, `Firefighters in ${esc(name)}'s NERIS departments`)}</div>
     <div class="fd-grid2">
       ${card('chart-depts', 'Incidents by department', `Reported to NERIS in ${meta.year}; click a department for its calls month by month`, statusLegend(meta.reporting_threshold))}
       ${card('chart-coverage', 'Reporting coverage by month', 'Incidents per department per month; an empty square means nothing was reported that month')}
@@ -935,7 +947,6 @@ async function viewCounty(fips, qy) {
     </div>
     ${H ? `<section class="fd-card"><h2 class="fd-card-h">Year by year</h2><p class="fd-card-sub">NFIRS incidents from ${esc(name)} departments; click a year to see it by month</p><div id="tbl-hist" class="fd-scroll"></div></section>${yearPanel()}` : noHistory()}
     <section class="fd-card"><h2 class="fd-card-h">All ${esc(name)} departments</h2><p class="fd-card-sub">Staffing and stations come from each department's own NERIS profile; blanks mean the department hasn't filled that in. Click a column to sort, or a name for details.</p><div id="tbl"></div></section>
-    <div class="fd-grid2">${psapCard(data.psap, name)}${countyRadioCard(data.radio, name)}</div>
     <details class="fd-details"><summary>About this data</summary>
       ${s.state === 'NY' ? `<p>NYS FDIDs come from the NYS DHSES Office of Fire Prevention and Control fire department directory, matched to NERIS by department name. ${nys.length ? 'In the state directory but not matched to NERIS: ' + esc(nys.join(', ')) + '.' : ''}</p>` : ''}
       ${H ? `<p>${historyNote} NFIRS departments are placed in this county by the county in their NFIRS listing or by their match to a NERIS department.</p>` : ''}
@@ -1002,6 +1013,7 @@ async function viewTown(st, town, geoid, qy) {
       ${tile('Departments based here', fmt(based.length), depts.length > based.length ? `${fmt(depts.length - based.length)} more ${geoid ? 'cover part of it' : 'have stations here'}` : 'No others listed')}
       ${tile(`Incidents, ${meta.year} so far`, fmt(inc), 'Reported to NERIS by these departments')}
     </section>
+    ${meta.census && meta.census.length > 1 ? `<div class="fd-grid2">${popCard(meta.census, `People in ${esc(town)}`, 'Counted from each census\'s blocks inside today\'s town line.')}</div>` : ''}
     <div class="fd-grid2"><div id="neris-now">${card('chart-depts', 'Incidents by department', `Reported to NERIS in ${meta.year}; click a department for details`, statusLegend(meta.reporting_threshold))}</div>
       <section class="fd-card"><h2 class="fd-card-h">Where this is</h2>${where}
         <p>${counties.map((c) => { const d = depts.find((x) => x.county === c); return `<a href="#/county/${d.fips}">${esc(c)}</a>`; }).join(', ')}</p></section></div>
@@ -1074,6 +1086,7 @@ async function viewDept(id, month, hyear) {
       ${radioCard(data.radio)}
       </div>
     </div>
+    <div class="fd-grid2">${d.census && d.census.length > 1 ? popCard(d.census, 'People in its district', 'Counted from each census\'s blocks inside today\'s NERIS jurisdiction.') : ''}${ffCard(d.ff_hist, 'Its firefighters')}</div>
     <div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
         <option value="${meta.year}">${meta.year} so far (NERIS)</option>
         ${[...H.years].reverse().map((y) => `<option value="${y.year}">${y.year} (NFIRS)</option>`).join('')}</select></label>` : ''}
@@ -1261,12 +1274,43 @@ function countyRadioCard(r, name) {
     ${radioNote}</section>`;
 }
 // What a county's departments told NERIS about the 911 center that dispatches them
-function psapCard(p, name) {
+function psapCard(p, name, C = {}) {
   if (!p || !p.departments) return '';
+  C.centers = C.centers || [];
   const rows = p.fields.map((f) => `<tr><th scope="row">${esc(f.label)}</th><td>${f.counts.map((c) => `${esc(c.value)} <b>${fmt(c.n)}</b>`).join(' · ') || '—'}${f.blank ? ` <span class="fd-muted">· didn't say ${fmt(f.blank)}</span>` : ''}</td></tr>`).join('');
-  return `<section class="fd-card"><h2 class="fd-card-h">911 and dispatch</h2>
+  const reg = C.loaded ? (C.centers.length ? `<p class="fd-card-sub"><b>911 centers in the FCC registry:</b></p><ul class="fd-psapreg">${C.centers.map((c) =>
+      `<li><b>${esc(c.name)}</b>${c.city ? ', ' + esc(c.city) : ''}${c.psap_id ? ` <span class="fd-muted">(FCC PSAP ${esc(c.psap_id)})</span>` : ''}</li>`).join('')}</ul>`
+      : '<p class="fd-card-sub">The FCC\'s 911 registry lists no center in this county; its calls are likely answered by a neighboring or regional center.</p>') : '';
+  return `<section class="fd-card"><h2 class="fd-card-h">911 and dispatch</h2>${reg}
     <p class="fd-card-sub">What ${esc(name)}'s ${fmt(p.departments)} departments told NERIS about the 911 center that dispatches them; ${fmt(p.answered)} answered at least one question. These are each department's own answers, so departments dispatched by the same center can disagree.</p>
     <table class="fd-table fd-psap"><tbody>${rows}</tbody></table></section>`;
+}
+// Population at each census, as bars labeled with their counts, and the change since the first one
+function popCard(series, what, how) {
+  if (!series || !series.length) return '';
+  const max = Math.max(...series.map((x) => x.population), 1);
+  const a = series[0], b = series[series.length - 1];
+  const ch = series.length > 1 && a.population ? (b.population - a.population) / a.population : null;
+  return `<section class="fd-card"><h2 class="fd-card-h">Population by census</h2>
+    <p class="fd-card-sub">${what}${ch != null ? `: ${ch >= 0 ? 'up' : 'down'} ${Math.abs(ch * 100).toFixed(1)}% from ${a.year} to ${b.year}` : ''}. ${how}</p>
+    <div class="fd-popbars" role="list">${series.map((x) => `<div role="listitem" title="${x.year}: ${fmt(x.population)} people">
+      <span class="fd-popval">${fmt(x.population)}</span><i style="height:${Math.max(2, Math.round(120 * x.population / max))}px"></i><span class="fd-popyr">${x.year}</span></div>`).join('')}</div></section>`;
+}
+// Firefighters as NERIS listed them each month (the dashboard keeps one reading a month)
+const FF_KEYS = [['volunteer', 'Volunteer', 'var(--c1)'], ['career_ft', 'Career full-time', 'var(--c2)'], ['career_pt', 'Career part-time', 'var(--c3)']];
+function ffCard(rows, what) {
+  if (!rows || !rows.length) return '';
+  const tot = (r) => FF_KEYS.reduce((a, [k]) => a + (r[k] || 0), 0);
+  const last = rows[rows.length - 1], first = rows[0];
+  const sub = rows.length < 2
+    ? `${what} as listed in NERIS in ${monthName(last.month)}: ${fmt(last.volunteer || 0)} volunteer, ${fmt(last.career_ft || 0)} career full-time, ${fmt(last.career_pt || 0)} career part-time. The dashboard keeps one reading a month from here on, so the trend builds over time; NERIS and NFIRS have no earlier counts.`
+    : `${what} as listed in NERIS each month since ${monthName(first.month)}: ${fmt(tot(first))} then, ${fmt(tot(last))} now. Departments update their own profiles, so a jump can be one department filling in its numbers.`;
+  const max = Math.max(...rows.map(tot), 1);
+  return `<section class="fd-card"><h2 class="fd-card-h">Firefighters over time</h2><p class="fd-card-sub">${sub}</p>
+    ${legendCats(FF_KEYS.map((k) => k[1]), FF_KEYS.map((k) => k[1]), (c) => FF_KEYS.find((k) => k[1] === c)[2])}
+    <div class="fd-ffbars" role="list">${rows.slice(-24).map((r) => `<div role="listitem" title="${monthName(r.month)}: ${FF_KEYS.map(([k, l]) => `${l} ${fmt(r[k] || 0)}`).join(', ')}">
+      <span class="fd-popval">${fmt(tot(r))}</span><span class="fd-ffstack" style="height:${Math.max(2, Math.round(120 * tot(r) / max))}px">${FF_KEYS.map(([k, , c]) => r[k] ? `<i style="flex:${r[k]};background:${c}"></i>` : '').join('')}</span>
+      <span class="fd-popyr">${monthName(r.month, 'short')} ${r.month.slice(2, 4)}</span></div>`).join('')}</div></section>`;
 }
 function radioCard(r) {
   if (!r) return '';
@@ -1435,7 +1479,7 @@ async function route() {
     else if (parts[0] === 'muni' && /^\d{10}$/.test(parts[1] || '')) await viewTown(null, null, parts[1], qy);
     else if (parts[0] === 'town' && /^[A-Z]{2}$/.test(parts[1]) && parts[2]) await viewTown(parts[1], decodeURIComponent(parts.slice(2).join('/')), null, qy);
     else if (parts[0] === 'dept' && /^FD\d{8}$/.test(parts[1])) await viewDept(parts[1], /^\d{4}-\d{2}$/.test(parts[2] || '') ? parts[2] : null, qy);
-    else if (parts[0] === 'settings') await viewSettings();
+    else if (parts[0] === 'settings') { if (EMBED) { location.replace('#/'); return; } await viewSettings(); }
     else { location.replace('#/'); return; }
     if (my === seq && !parts[2]) window.scrollTo(0, 0);
   } catch (e) {

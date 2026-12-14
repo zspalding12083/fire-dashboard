@@ -21,6 +21,7 @@ owner="${SUDO_USER:-root}"
 install -d -m 0755 /srv/firedash
 install -d -m 0755 -o "$owner" /srv/firedash/nfirs
 install -d -m 0755 -o "$owner" /srv/firedash/fcc
+install -d -m 0755 -o "$owner" /srv/firedash/psap
 
 # HTTPS port 9481 for the WordPress plugin: a self-signed certificate (the plugin pins its key)
 # and a random key the plugin sends with every request. Made once; kept on updates.
@@ -55,4 +56,5 @@ echo "WordPress plugin settings: port 9481, certificate pin sha256//$pin"
 echo "  key: sudo cat /etc/firedash/api_key"
 echo "NFIRS zips: copy them into /srv/firedash/nfirs (read at the nightly refresh)"
 echo "FCC licenses: downloaded every 6 months by the nightly refresh (or copy a newer l_LMpriv.zip into /srv/firedash/fcc)"
+echo "911 centers: copy the FCC Master PSAP Registry CSV (fcc.gov/general/9-1-1-master-psap-registry) into /srv/firedash/psap"
 command -v unzip >/dev/null || echo "WARNING: install unzip (apt install unzip): the 2020+ NFIRS files need it"

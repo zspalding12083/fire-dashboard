@@ -160,6 +160,24 @@ CREATE TABLE IF NOT EXISTS dept_fcc (
   neris_id TEXT, usi INTEGER, how TEXT, state TEXT, PRIMARY KEY (neris_id, usi)
 );
 CREATE INDEX IF NOT EXISTS dept_fcc_state ON dept_fcc(state);
+-- population by census year: kind 'state' | 'county' (key = FIPS) from the census tables, 'muni' | 'dept'
+-- (key = GEOID | NERIS id) from that year's blocks inside today's boundary. 2020 for towns and
+-- districts is in muni_pop / dept_pop.
+CREATE TABLE IF NOT EXISTS census_hist (
+  kind TEXT, key TEXT, year INTEGER, population INTEGER, housing_units INTEGER, state TEXT,
+  PRIMARY KEY (kind, key, year)
+);
+CREATE TABLE IF NOT EXISTS census_done (state TEXT PRIMARY KEY, computed TEXT);
+-- 911 centers from the FCC's Master PSAP Registry (psap.py)
+CREATE TABLE IF NOT EXISTS psap (
+  state TEXT, psap_id TEXT, name TEXT, county TEXT, city TEXT, change TEXT, modified TEXT
+);
+CREATE INDEX IF NOT EXISTS psap_county ON psap(county);
+-- firefighters as listed in NERIS, kept once a month so the counts can be followed over time
+CREATE TABLE IF NOT EXISTS ff_hist (
+  neris_id TEXT, month TEXT, volunteer INTEGER, career_ft INTEGER, career_pt INTEGER,
+  PRIMARY KEY (neris_id, month)
+);
 -- licenses held by county governments (fcc.py): kind '911' when the name says 911 / emergency, else 'other'
 CREATE TABLE IF NOT EXISTS county_fcc (
   fips TEXT, usi INTEGER, kind TEXT, state TEXT, PRIMARY KEY (fips, usi)
@@ -393,7 +411,7 @@ def expected_incidents(db, state):
 
 
 # ---- one state ----
-def fetch_small(state, log):
+def fetch_small(state, log, hist_due=False):
     p = prefix_of(state)
     out = {}
     jobs = [("departments", lambda: sources.departments(p)), ("stations", lambda: sources.stations(p)),
@@ -412,9 +430,27 @@ def fetch_small(state, log):
     except Exception as e:   # noqa: BLE001 - an extra: the previous places are kept
         log(f"  named places skipped: {e}")
         out["places"] = None
-    out["coverage"], out["place_dept"], out["dept_pop"], out["muni_pop"] = coverage(
-        state, p, out["municipalities"], out["places"], log)
+    try:
+        log(f"{state}: fetching census counts for the state and counties ...")
+        out["county_census"] = sources.county_census(state, STATES[state][0])
+        log(f"  {len(out['county_census'])} rows")
+    except Exception as e:   # noqa: BLE001 - an extra: the previous counts are kept
+        log(f"  census counts skipped: {e}")
+        out["county_census"] = None
+    out["coverage"], out["place_dept"], out["dept_pop"], out["muni_pop"], out["census_hist"] = coverage(
+        state, p, out["municipalities"], out["places"], log, hist_due)
     return out
+
+
+def hist_due(db, state):
+    """True when the 2000 and 2010 counts for districts and towns are missing or HIST_DAYS old."""
+    r = db.execute("SELECT computed FROM census_done WHERE state=?", (state,)).fetchone()
+    if not r:
+        return True
+    try:
+        return (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(r[0])).days >= HIST_DAYS
+    except ValueError:
+        return True
 
 
 ZIP_MIN = 0.10      # a department covers a post office hamlet when this share of its ZIP area's land is in its district
@@ -465,13 +501,16 @@ def _zip_hamlets(state, places, juris, water, inside, log):
     return list(rows.values())
 
 
-def coverage(state, prefix, munis, places, log):
+HIST_DAYS = 90   # 2000 and 2010 blocks are counted into today's districts and towns this often
+
+
+def coverage(state, prefix, munis, places, log, hist_due=False):
     """([(neris_id, muni, share, town_share)], [(gaz_id, neris_id)]): how much of each department's own jurisdiction
     boundary (land only, rivers and lakes left out) lies in each municipality, and which named places
     each boundary contains. None, None if the boundaries can't be had: the previous ones are kept
     then, as this is an extra."""
     if not munis:
-        return None, None, None, None
+        return None, None, None, None, None
     try:
         log(f"{state}: fetching jurisdiction boundaries ...")
         juris = sources.jurisdictions(prefix)
@@ -486,38 +525,50 @@ def coverage(state, prefix, munis, places, log):
         inside = geo.containing(juris, [(p["gaz_id"], p["lon"], p["lat"]) for p in places]) if places else None
     except Exception as e:   # noqa: BLE001 - towns fall back to station locations
         log(f"  jurisdiction boundaries skipped: {e}")
-        return None, None, None, None
+        return None, None, None, None, None
     inside = [(g, n, None, None) for g, n in inside] if inside is not None else None
     if inside is not None:
         try:
             inside = _zip_hamlets(state, places, juris, water, inside, log)
         except Exception as e:   # noqa: BLE001 - hamlets keep the point rule
             log(f"  ZIP areas skipped: {e}")
-    pop = mpop = None
+    def add_up(blk, polys):
+        pts = [(i, x, y) for i, (x, y, _, _) in enumerate(blk)]
+        tot = {}
+        for i, k in geo.containing(polys, pts):
+            t = tot.setdefault(k, [0, 0])
+            t[0] += blk[i][2]
+            t[1] += blk[i][3]
+        return tot
+
+    pop = mpop = hist = None
     try:
         log(f"{state}: fetching 2020 Census blocks ...")
         blk = sources.blocks(STATES[state][0])
-        pts = [(i, x, y) for i, (x, y, _, _) in enumerate(blk)]
-
-        def add_up(polys):
-            tot = {}
-            for i, k in geo.containing(polys, pts):
-                t = tot.setdefault(k, [0, 0])
-                t[0] += blk[i][2]
-                t[1] += blk[i][3]
-            return tot
         log(f"  {len(blk)} populated blocks; placing them in districts and towns ...")
-        pop = [(k, v[0], v[1]) for k, v in add_up(juris).items()]
-        mpop = [(k, state, v[0], v[1]) for k, v in add_up(mp).items()]
+        pop = [(k, v[0], v[1]) for k, v in add_up(blk, juris).items()]
+        mpop = [(k, state, v[0], v[1]) for k, v in add_up(blk, mp).items()]
     except Exception as e:   # noqa: BLE001 - an extra; keep what was there
         log(f"  Census blocks skipped: {e}")
+    if hist_due:   # the same count for 2000 and 2010, inside today's boundaries
+        try:
+            hist = []
+            for y in (2010, 2000):
+                log(f"{state}: fetching {y} Census blocks ...")
+                blk = sources.blocks(STATES[state][0], year=y, counties=sorted(COUNTIES.get(STATES[state][0], {})))
+                log(f"  {len(blk)} populated blocks; placing them in districts and towns ...")
+                hist += [("dept", k, y, v[0], v[1], state) for k, v in add_up(blk, juris).items()]
+                hist += [("muni", k, y, v[0], v[1], state) for k, v in add_up(blk, mp).items()]
+        except Exception as e:   # noqa: BLE001 - an extra; try again next time
+            log(f"  earlier Census blocks skipped: {e}")
+            hist = None
     rows = []
     for k, (land, by) in areas.items():
         for g, v in by.items():
             if v / land >= 0.005:
                 t = town_land.get(g)
                 rows.append((k, g, round(v / land, 4), round(min(v / t, 1.0), 4) if t else None))
-    return rows, inside, pop, mpop
+    return rows, inside, pop, mpop, hist
 
 
 def stage_incidents(db, state, tz_of, default_tz, log):
@@ -608,6 +659,19 @@ def write_state(db, state, raw):
         if raw.get("muni_pop") is not None:
             db.execute("DELETE FROM muni_pop WHERE state=?", (state,))
             db.executemany("INSERT OR REPLACE INTO muni_pop VALUES (?,?,?,?)", raw["muni_pop"])
+        if raw.get("county_census") is not None:
+            db.execute("DELETE FROM census_hist WHERE kind IN ('state','county') AND state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO census_hist VALUES (?,?,?,?,?,?)",
+                           [(*r, state) for r in raw["county_census"]])
+        if raw.get("census_hist") is not None:
+            db.execute("DELETE FROM census_hist WHERE kind IN ('muni','dept') AND state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO census_hist VALUES (?,?,?,?,?,?)", raw["census_hist"])
+            db.execute("INSERT OR REPLACE INTO census_done VALUES (?,?)", (state, _now()))
+        # firefighters as NERIS lists them today, kept for this month (the last refresh of a month stays)
+        month = dt.date.today().strftime("%Y-%m")
+        db.execute("""INSERT OR REPLACE INTO ff_hist SELECT neris_id, ?, firefighters_volunteer,
+                      firefighters_career_ft, firefighters_career_pt FROM departments
+                      WHERE neris_id >= ? AND neris_id < ?""", (month, lo, hi))
         if raw.get("dept_pop") is not None:
             db.execute("DELETE FROM dept_pop WHERE neris_id >= ? AND neris_id < ?", (lo, hi))
             db.executemany("INSERT OR REPLACE INTO dept_pop VALUES (?,?,?)", raw["dept_pop"])
@@ -675,7 +739,7 @@ def refresh_state(db, state, log=print):
     try:
         if expected_incidents(db, state) is None:
             refresh_rollups(db, log)
-        raw = fetch_small(state, log)
+        raw = fetch_small(state, log, hist_due(db, state))
         if not raw["departments"]:
             raise RuntimeError(f"NERIS returned no departments for {STATE_NAMES[state]}")
         zones = {}
@@ -690,7 +754,7 @@ def refresh_state(db, state, log=print):
         if expected and abs(n - expected) > max(100, 0.005 * expected):
             raise RuntimeError(f"downloaded {n} incidents but NERIS counts {expected} for {STATE_NAMES[state]}")
         write_state(db, state, raw)
-        counts = {k: len(v) for k, v in raw.items()}
+        counts = {k: len(v) if v is not None else None for k, v in raw.items()}
         counts.update(incidents=n, incidents_expected=expected)
         with db:
             db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,?,?,?)",
@@ -755,6 +819,7 @@ def refresh(db, nfirs_dir=None, states=None, log=print):
     if nfirs_dir:
         ok = nfirs.import_dir(db, nfirs_dir, states or loaded(db, ("ok",)), log) and ok
     refresh_fcc(db, states or loaded(db, ("ok",)), log, fcc_dir=fcc_dir_of(nfirs_dir))
+    refresh_psap(db, states or loaded(db, ("ok",)), log, psap_dir_of(nfirs_dir))
     db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     compact(db, log)
     return ok
@@ -774,6 +839,21 @@ def compact(db, log=print, min_free=0.2):
 def fcc_dir_of(nfirs_dir):
     """The FCC license file goes in a folder beside the NFIRS one (/srv/firedash/fcc)."""
     return os.path.join(os.path.dirname(os.path.abspath(nfirs_dir)), "fcc") if nfirs_dir else None
+
+
+def psap_dir_of(nfirs_dir):
+    """The FCC 911 registry CSV goes in a folder beside the NFIRS one (/srv/firedash/psap)."""
+    return os.path.join(os.path.dirname(os.path.abspath(nfirs_dir)), "psap") if nfirs_dir else None
+
+
+def refresh_psap(db, states, log=print, folder=None):
+    """The FCC 911 registry from a CSV someone copied into `folder`. An extra: failures are logged only."""
+    from . import psap
+    try:
+        return psap.refresh(db, list(states), folder, log)
+    except Exception:
+        log(traceback.format_exc())
+        return False
 
 
 def refresh_fcc(db, states, log=print, zip_path=None, fcc_dir=None):

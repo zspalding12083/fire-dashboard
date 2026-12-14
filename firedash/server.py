@@ -32,11 +32,20 @@ class App:
         db.row_factory = sqlite3.Row
         return db
 
+    @staticmethod
+    def _files(db):
+        """When the FCC license file and the 911 registry were last read."""
+        try:
+            return db.execute("SELECT group_concat(key || '=' || value) FROM fcc_meta").fetchone()[0]
+        except sqlite3.OperationalError:
+            return None
+
     def data(self, view, *args):
         """JSON bytes for a view, or None if it doesn't exist."""
         db = self._db()
         try:
-            key = (db.execute("SELECT max(id) FROM refresh_log").fetchone()[0], view, args)
+            # a refresh changes the id; the FCC and 911 registry files are read after it, so they count too
+            key = (db.execute("SELECT max(id) FROM refresh_log").fetchone()[0], self._files(db), view, args)
             with self._lock:
                 if key in self._cache:
                     self._cache.move_to_end(key)

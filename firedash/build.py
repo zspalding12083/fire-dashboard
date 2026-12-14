@@ -272,6 +272,9 @@ def state(db, st):
                             GROUP BY 1,2""", v.lo, v.hi, year)
     out["types"] = _types(v, "AND substr(month,1,4)=?", year)
     out["history"] = _history(db, "m.state=?", (st,))
+    p20 = v.q("SELECT sum(population) p FROM muni_pop WHERE state=?", st)
+    out["census"] = _census(v, "state", st, p20[0]["p"] if p20 else None)
+    out["ff_hist"] = _ff_hist(v, "neris_id >= ? AND neris_id < ?", v.lo, v.hi)
     return out
 
 
@@ -293,6 +296,14 @@ def county(db, fips):
     out["departments"] = _dept_rows(v, depts, year, thr)
     out["psap"] = _psap_county(depts)
     out["radio"] = _county_radio(v, fips)
+    try:   # 911 centers the FCC lists in this county
+        out["psap_centers"] = [dict(r) for r in v.q("SELECT psap_id, name, city, change, modified FROM psap WHERE county=? ORDER BY name", fips)]
+        out["psap_loaded"] = bool(v.q("SELECT 1 FROM psap LIMIT 1"))
+    except sqlite3.OperationalError:
+        out["psap_centers"], out["psap_loaded"] = [], False
+    p20 = v.q("SELECT sum(population) p FROM muni_pop WHERE substr(geoid,1,5)=?", fips)
+    out["census"] = _census(v, "county", fips, p20[0]["p"] if p20 else None)
+    out["ff_hist"] = _ff_hist(v, "neris_id >= ? AND neris_id < ?", lo, hi)
     names = {d["neris_id"]: d["department"] for d in out["departments"]}
     out["monthly"] = [dict(r, department=names.get(r["neris_id"], r["neris_id"])) for r in v.q(
         """SELECT neris_id_dept neris_id, month, sum(n) incidents FROM dept_month
@@ -352,6 +363,7 @@ def muni(db, geoid):
         p = []
     if p:
         meta.update(population=p[0]["population"], housing_units=p[0]["housing_units"])
+    meta["census"] = _census(v, "muni", geoid, p[0]["population"] if p else None)
     ids = {r["neris_id"] for r in v.q("SELECT neris_id FROM departments WHERE muni=?", geoid)}
     # departments based elsewhere whose own NERIS jurisdiction is partly here (land only); for those
     # without a jurisdiction boundary, a station here
@@ -588,6 +600,32 @@ FCC_SERVICES = {"PW": "Public Safety Pool", "YW": "Public Safety Pool, trunked",
                 "GB": "Business 800 MHz", "YB": "Business 800 MHz, trunked"}
 
 
+def _has(v, table):
+    return bool(v.q("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table))
+
+
+def _census(v, kind, key, y2020=None):
+    """[{year, population}] by census year; 2020 from the 2020 blocks when the series lacks it."""
+    try:
+        rows = {r["year"]: r["population"] for r in v.q(
+            "SELECT year, population FROM census_hist WHERE kind=? AND key=? ORDER BY year", kind, key)}
+    except sqlite3.OperationalError:
+        rows = {}
+    if 2020 not in rows and y2020:
+        rows[2020] = y2020
+    return [{"year": y, "population": rows[y]} for y in sorted(rows)]
+
+
+def _ff_hist(v, where, *args):
+    """Firefighters as NERIS listed them, month by month (summed over the departments in `where`)."""
+    try:
+        return [dict(r) for r in v.q(f"""SELECT month, sum(volunteer) volunteer, sum(career_ft) career_ft,
+                sum(career_pt) career_pt, count(*) departments FROM ff_hist WHERE {where}
+                GROUP BY month ORDER BY month""", *args)]
+    except sqlite3.OperationalError:
+        return []
+
+
 def _licenses(v, lic):
     """FCC license rows with their frequencies, as the page shows them."""
     from . import fcc
@@ -744,6 +782,9 @@ def department(db, neris_id, month=None):
         "status": v.status(act, meta["reporting_threshold"]),
         "psap": _psap(d),
     }
+    p20 = v.q("SELECT population FROM dept_pop WHERE neris_id=?", neris_id) if _has(v, "dept_pop") else []
+    profile["census"] = _census(v, "dept", neris_id, p20[0]["population"] if p20 else None)
+    profile["ff_hist"] = _ff_hist(v, "neris_id = ?", neris_id)
 
     # month-by-month for the whole year (always), by category, with averages
     monthly = v.q("""SELECT month, type_top, n, dur_sum, dur_n, units_sum, aid_given, aid_received

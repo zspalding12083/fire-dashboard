@@ -47,13 +47,21 @@ minutes to an hour, depending on the state.
 |---|---|---|
 | NERIS departments, stations, incidents | every night, 4:15 AM | automatic |
 | Census boundaries, 2020 population, ZIP areas, hamlets | every night | automatic |
+| Census counts 1980–2020 (state and counties; 2000–2020 for towns and districts) | every night; 2000 and 2010 districts every 90 days | automatic |
+| Firefighter counts | one reading a month, kept | automatic (NERIS has no history, so the trend starts when you install) |
 | FCC radio licenses | every 6 months | automatic download; the 425 MB file is deleted after reading |
 | NFIRS history (1980–2025) | once a year, when FEMA posts a new year | by hand (FEMA refuses scripted downloads) |
+| 911 centers (FCC Master PSAP Registry) | when the FCC updates it (every few months) | by hand (the FCC refuses scripted downloads) |
 
 To add an NFIRS year, download it from FEMA's NFIRS annual data page and copy it into
 `/srv/firedash/nfirs`. The next night's refresh reads it, after which you can delete the
 zip to save space; the history stays in the database. You can also copy a newer FCC file
 (`l_LMpriv.zip`) into `/srv/firedash/fcc` at any time.
+
+For the 911 center names on county pages, open the FCC's
+[911 Master PSAP Registry](https://www.fcc.gov/general/9-1-1-master-psap-registry) page, download the
+registry file in CSV form, and copy it into `/srv/firedash/psap`. The next refresh reads the newest
+CSV there.
 
 Follow a refresh with `journalctl -fu firedash-refresh`, or start one now with
 `sudo systemctl start --no-block firedash-refresh.service`.

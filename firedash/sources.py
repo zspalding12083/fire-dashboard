@@ -4,6 +4,7 @@ Standard library only. ArcGIS caps pages (1,000 rows on the incident layer), so 
 resultOffset + orderByFields; state rollups use server-side outStatistics.
 """
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import time
@@ -154,14 +155,34 @@ def places(state):
 
 
 BLOCKS = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Tracts_Blocks/MapServer/2"
+# earlier censuses' blocks and counties, with their counts (TIGERweb keeps these vintages)
+_TW = "https://tigerweb.geo.census.gov/arcgis/rest/services/Census2020/tigerWMS_Census"
+BLOCKS_BY_YEAR = {2020: BLOCKS, 2010: _TW + "2010/MapServer/14", 2000: _TW + "2000/MapServer/12"}
+COUNTIES_BY_YEAR = {2010: _TW + "2010/MapServer/90", 2000: _TW + "2000/MapServer/74"}
+# New York's own series: the census counts for the state and each county, 1970 on
+NY_POPULATION = "https://data.ny.gov/resource/krt9-ym2k.json"
+CENSUS_YEARS = (1980, 1990, 2000, 2010, 2020)
 
 
-def blocks(state_fips, page=20000):
-    """A state's populated 2020 Census blocks: list of (lon, lat, population, housing units), at each
-    block's internal point."""
+def blocks(state_fips, page=20000, year=2020, counties=()):
+    """A state's populated Census blocks (2020, 2010 or 2000): list of (lon, lat, population, housing
+    units), at each block's internal point. The 2010 and 2000 layers ignore the sort order, so they
+    are read a county at a time (`counties`: 3-digit codes), each in one request."""
+    layer = BLOCKS_BY_YEAR[year]
+    if year != 2020:
+        def county(c):
+            j = _query(layer, {"where": f"STATE='{state_fips}' AND COUNTY='{c}' AND POP100>0",
+                               "outFields": "POP100,HU100,INTPTLON,INTPTLAT", "returnGeometry": "false",
+                               "resultRecordCount": 100000})
+            if j.get("exceededTransferLimit"):
+                raise RuntimeError(f"{year} blocks of county {state_fips}{c} don't fit in one request")
+            return [(float(a["INTPTLON"]), float(a["INTPTLAT"]), int(a["POP100"] or 0), int(a["HU100"] or 0))
+                    for a in (f["attributes"] for f in j.get("features", []))]
+        with ThreadPoolExecutor(4) as ex:   # a few counties at a time; each one is a slow query
+            return [b for part in ex.map(county, counties) for b in part]
     out, last = [], 0
     while True:   # paged by OBJECTID, which is faster than offsets on a layer this size
-        j = _query(BLOCKS, {"where": f"STATE='{state_fips}' AND POP100>0 AND OBJECTID>{last}",
+        j = _query(layer, {"where": f"STATE='{state_fips}' AND POP100>0 AND OBJECTID>{last}",
                             "outFields": "OBJECTID,POP100,HU100,INTPTLON,INTPTLAT", "returnGeometry": "false",
                             "orderByFields": "OBJECTID", "resultRecordCount": page})
         feats = j.get("features", [])
@@ -265,6 +286,30 @@ def incidents_by_state():
 
 def departments_by_state_type():
     return count_by(NERIS_DEPTS + "/0", "1=1", ["state", "department_type"])
+
+
+def county_census(state, state_fips):
+    """Census counts for the state and its counties: [(kind 'state'|'county', key, year, population,
+    housing units or None)]. New York: 1980-2020 from the state's series. Elsewhere: 2000 and 2010
+    from TIGERweb (2020 comes from the blocks)."""
+    out = []
+    if state == "NY":
+        q = urllib.parse.urlencode({"$where": "program_type='Census Base Population' AND year in(" +
+                                    ",".join(map(str, CENSUS_YEARS)) + ")", "$limit": 5000})
+        for r in json.loads(_get(NY_POPULATION + "?" + q)):
+            f, y, n = r.get("fips_code", ""), int(r["year"]), int(float(r["population"]))
+            if f == state_fips + "000":
+                out.append(("state", state, y, n, None))
+            elif len(f) == 5 and f.startswith(state_fips):
+                out.append(("county", f, y, n, None))
+        return out
+    for y, layer in COUNTIES_BY_YEAR.items():
+        j = _query(layer, {"where": f"STATE='{state_fips}'", "outFields": "GEOID,POP100,HU100",
+                           "returnGeometry": "false", "resultRecordCount": 1000})
+        rows = [f["attributes"] for f in j.get("features", [])]
+        out += [("county", a["GEOID"], y, int(a["POP100"] or 0), int(a["HU100"] or 0)) for a in rows]
+        out.append(("state", state, y, sum(int(a["POP100"] or 0) for a in rows), sum(int(a["HU100"] or 0) for a in rows)))
+    return out
 
 
 def nys_directory():
