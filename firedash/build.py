@@ -871,10 +871,10 @@ def _boundary_note(v, d):
         town = None
         for m in v.q("SELECT key, rings FROM shapes WHERE kind='muni' AND x0 <= ? AND x1 >= ? AND y0 <= ? AND y1 >= ?", x, x, y, y):
             if geo._inside(x, y, json.loads(m["rings"])):
-                lab = v.q("SELECT name, county FROM municipalities WHERE geoid=?", m["key"])
+                lab = v.q("SELECT label, county FROM municipalities WHERE geoid=?", m["key"])
                 if lab:
                     cn = county_name(lab[0]["county"])
-                    town = lab[0]["name"] + (f", {cn}" if cn else "")
+                    town = lab[0]["label"] + (f", {cn}" if cn else "")
                 break
         pieces.append({"km": p["km"], "km2": p["km2"], "town": town})
     return {"kind": "stray", "pieces": pieces}

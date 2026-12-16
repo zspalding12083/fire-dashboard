@@ -642,7 +642,7 @@ const placesLine = (c) => {
 // the department profile's "Based in" and "District covers" rows
 // a share as a whole percent, keeping slivers visible
 const pctText = (x) => { const p = x * 100; return p >= 99.5 ? '100%' : p < 1 ? '<1%' : Math.round(p) + '%'; };
-function coverageRows(c) {
+function coverageRows(c, bnd) {
   if (!c) return '';
   const town = (t) => `<a href="#/muni/${t.geoid}">${esc(t.label)}</a>`;
   const rows = c.towns.map((t) => {
@@ -651,7 +651,7 @@ function coverageRows(c) {
     return `<div${small ? ' class="fd-muted" title="Under 4% of its district, so this department isn\'t listed on that town\'s page"' : ''}>${of} <span class="fd-muted">(${pctText(t.share)} of its district)</span></div>`;
   }).join('');
   return `${c.hq ? `<dt>Based in</dt><dd>${town(c.hq)}</dd>` : ''}
-    <dt>District covers</dt><dd>${rows || '<span class="fd-muted">No jurisdiction boundary in NERIS</span>'}${rows ? '<div class="fd-muted" style="font-size:12px">How much of each town\'s land its NERIS jurisdiction covers, and how much of the jurisdiction is in that town (rivers and lakes left out)</div>' : ''}</dd>
+    <dt>District covers</dt><dd>${rows || (bnd && bnd.kind === 'corrected' ? '<span class="fd-muted">Not counted: its NERIS drawing isn\'t used (see the map)</span>' : '<span class="fd-muted">No jurisdiction boundary in NERIS</span>')}${rows ? '<div class="fd-muted" style="font-size:12px">How much of each town\'s land its NERIS jurisdiction covers, and how much of the jurisdiction is in that town (rivers and lakes left out)</div>' : ''}</dd>
     ${c.places && c.places.length ? `<dt>Places in its district</dt><dd>${c.places.map((p) => esc(hamletLabel(p.name, p.town)) + (p.share != null && p.share < 0.9 ? ` <span class="fd-muted">(part, ${pctText(p.share)} of ZIP ${esc(p.zip)})</span>` : '')).join(', ')}<div class="fd-muted" style="font-size:12px">Named hamlets and villages in its NERIS jurisdiction, from federal data: its NERIS boundary (U.S. Fire Administration), USGS place names and Census ZIP code areas. A hamlet with its own post office is measured by its ZIP code area, so it can be shared.</div></dd>` : ''}`;
 }
 const historyNote = `NFIRS (the National Fire Incident Reporting System) was the national system until NERIS replaced it in January 2026. Its categories differ from NERIS's, so the ${'2026'} bar is shown in gray as a single total. What FEMA's public files hold changed over the years: 1980–2000 hold fires only; 2001–2003 hold all call types, but from fewer departments; 2004–2013 hold only fires and hazardous conditions; 2014–2025 hold all call types. So the jumps in 2001 and 2014 come from the files, not from more calls. Reporting to NFIRS was also voluntary in many places, so a low year, or a missing category, can mean missing reports rather than fewer calls. A department's own call log is often higher than its NFIRS count: NFIRS holds only the reports that reached FEMA, and whole months are sometimes missing. Response time is alarm to first arrival, where both were recorded.`;
@@ -1109,7 +1109,7 @@ async function viewDept(id, month, hyear) {
         <dl class="fd-kv">
           <dt>NERIS ID</dt><dd>${esc(d.neris_id)}</dd>${meta.state === 'NY' ? `<dt>NYS FDID</dt><dd>${esc(d.nys_fdid || '—')}</dd>` : ''}<dt>NFIRS FDID</dt><dd>${esc(d.nfirs_fdid || '—')}</dd>
           <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Mailing address</dt><dd>${esc([d.address, titleCase(d.city || '')].filter(Boolean).join(', ') || '—')}</dd>
-          <dt>GPS (headquarters)</dt><dd>${gpsHtml(d.lat, d.lon) || '<span class="fd-muted">Not on the NERIS map</span>'}</dd>${coverageRows(data.coverage)}
+          <dt>GPS (headquarters)</dt><dd>${gpsHtml(d.lat, d.lon) || '<span class="fd-muted">Not on the NERIS map</span>'}</dd>${coverageRows(data.coverage, data.boundary)}
           <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)} <span class="fd-muted">(the department's own figure in NERIS)</span></dd>
           <dt>Population in its district</dt><dd>${data.coverage && data.coverage.census ? `${fmt(data.coverage.census.population)} people, ${fmt(data.coverage.census.housing_units)} housing units <span class="fd-muted">(2020 Census blocks inside its NERIS jurisdiction; <a href="#pop-how" class="fd-jump">how it's counted</a>)</span>` : data.boundary && data.boundary.kind === 'corrected' ? `<span class="fd-muted">Not counted: ${boundaryText(data.boundary)}</span>` : '<span class="fd-muted">No jurisdiction boundary in NERIS to count from</span>'}${data.boundary && data.boundary.kind === 'stray' ? ' <span class="fd-muted">Far-away pieces of its NERIS drawing are left out (see the map).</span>' : ''}</dd>
           <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
@@ -1470,7 +1470,7 @@ function boundaryText(b) {
   if (b.kind === 'corrected') return esc(b.note);
   const ps = b.pieces || [];
   return `Its NERIS drawing also has ${ps.length === 1 ? 'a piece' : ps.length + ' pieces'} far from its district (${ps.map((p) =>
-    `${fmt(p.km2)} km²${p.town ? ' in ' + esc(p.town) : ''}, ${fmt(p.km)} km away`).join('; ')}), left out here as a likely drawing error: it isn't on the map or in the population count.`;
+    `${fmt(p.km2)} km²${p.town ? ' in ' + esc(p.town) : ''}, ${fmt(p.km)} km away`).join('; ')}), left out here as a likely drawing error: ${ps.length === 1 ? 'it isn\'t' : 'they aren\'t'} on the map or in the population count.`;
 }
 function mapCard(m, stations, d, cov, bnd) {
   MAP = null;
