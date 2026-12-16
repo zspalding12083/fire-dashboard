@@ -8,7 +8,7 @@
 :root{
   color-scheme:light;
   --bg:#f7f6f2;--panel:#fff;--fg:#1f1e1b;--muted:#666;--line:#e3e0d8;--link:#1b64be;
-  --primary:#257de0;--warn:#d08a1c;--chart-muted:#b9b5ab;--bad:#b3261e;
+  --primary:#257de0;--warn:#d08a1c;--chart-muted:#b9b5ab;--water:#b7d5ee;--bad:#b3261e;
   --c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--serif:Georgia,"Times New Roman",serif;
   --gap:16px;--radius:8px;
@@ -17,7 +17,7 @@
 @media (prefers-color-scheme:dark){:root{
   color-scheme:dark;
   --bg:#1b1a18;--panel:#24231f;--fg:#ece9e1;--muted:#a19d93;--line:#3a3833;--link:#84b9f3;
-  --primary:#338ced;--warn:#e0a548;--chart-muted:#5f5b53;--bad:#f08a80;
+  --primary:#338ced;--warn:#e0a548;--chart-muted:#5f5b53;--water:#22405a;--bad:#f08a80;
   --c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;
 }}
 *{box-sizing:border-box}
@@ -110,6 +110,23 @@ tr[tabindex]{cursor:pointer}
 .fd-ffstack i:last-child{border-radius:4px 4px 0 0}
 .fd-popval{font-size:12px;font-variant-numeric:tabular-nums}
 .fd-popyr{font-size:12px;color:var(--muted)}
+.fd-mapwrap{overflow-x:auto}
+.fd-map svg{display:block;width:100%;min-width:600px;height:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.fd-map .m-water{fill:var(--water);stroke:none;pointer-events:none}
+.fd-map .m-town{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4;opacity:.7}
+.fd-map .m-nb{fill:var(--panel);fill-opacity:.35;stroke:var(--chart-muted);stroke-width:1.2}
+.fd-map a:hover .m-nb{fill:var(--primary);fill-opacity:.08;stroke:var(--primary)}
+.fd-map .m-own{fill:var(--c2);fill-opacity:.14;stroke:var(--c2);stroke-width:2.5;fill-rule:evenodd}
+.fd-map text{font:12px var(--sans);paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}
+.fd-map .m-nbl{fill:var(--muted)}
+.fd-map .m-tl{fill:var(--muted);font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+.fd-map .m-pl{fill:var(--fg);font-style:italic;font-size:11px}
+.fd-map .m-pd{fill:var(--fg)}
+.fd-map .m-st{fill:var(--fg);stroke:var(--panel);stroke-width:1.5}
+.fd-map .m-stl{fill:var(--fg);font-weight:600;font-size:11px}
+.fd-map .m-scale{stroke:var(--fg);stroke-width:1.5;fill:none}
+.fd-maplegend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;font-size:13px;color:var(--muted)}
+.fd-maplegend i{display:inline-block;width:14px;height:10px;margin-right:5px;vertical-align:-1px;border-radius:2px}
 .fd-stack{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
 .fd-stack>.fd-card{margin:0}
 .fd-card-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:6px 14px}
@@ -1086,6 +1103,7 @@ async function viewDept(id, month, hyear) {
       ${radioCard(data.radio)}
       </div>
     </div>
+    ${mapCard(data.map, data.stations, d, data.coverage)}
     <div class="fd-grid2">${d.census && d.census.length > 1 ? popCard(d.census, 'People in its district', 'Counted from each census\'s blocks inside today\'s NERIS jurisdiction.') : ''}${ffCard(d.ff_hist, 'Its firefighters')}</div>
     <div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
         <option value="${meta.year}">${meta.year} so far (NERIS)</option>
@@ -1311,6 +1329,90 @@ function ffCard(rows, what) {
     <div class="fd-ffbars" role="list">${rows.slice(-24).map((r) => `<div role="listitem" title="${monthName(r.month)}: ${FF_KEYS.map(([k, l]) => `${l} ${fmt(r[k] || 0)}`).join(', ')}">
       <span class="fd-popval">${fmt(tot(r))}</span><span class="fd-ffstack" style="height:${Math.max(2, Math.round(120 * tot(r) / max))}px">${FF_KEYS.map(([k, , c]) => r[k] ? `<i style="flex:${r[k]};background:${c}"></i>` : '').join('')}</span>
       <span class="fd-popyr">${monthName(r.month, 'short')} ${r.month.slice(0, 4)}</span></div>`).join('')}</div></section>`;
+}
+// District map: an SVG drawn from the outlines the server sends (NERIS jurisdictions, Census town
+// lines and water), with no map tiles or other outside requests.
+function mapCard(m, stations, d, cov) {
+  if (!m) return '';
+  const W = 900, H = 600, [x0, y0, x1, y1] = m.view;
+  const px = (lon) => (lon - x0) / (x1 - x0) * W, py = (lat) => (y1 - lat) / (y1 - y0) * H;
+  const path = (rings) => rings.map((r) => 'M' + r.map(([x, y]) => px(x).toFixed(1) + ' ' + py(y).toFixed(1)).join('L') + 'Z').join('');
+  const inView = (x, y, pad = 30) => x > pad && x < W - pad && y > pad && y < H - pad;
+  const labelAt = (rings) => {   // middle of the outline's points that are on the map
+    let sx = 0, sy = 0, n = 0;
+    for (const r of rings) for (const [lon, lat] of r) { const x = px(lon), y = py(lat); if (inView(x, y, 40)) { sx += x; sy += y; n++; } }
+    return n ? [sx / n, sy / n] : null;
+  };
+  const txt = (cls, [x, y], s, anchor = 'middle') => `<text class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor}">${esc(s)}</text>`;
+  const covered = new Set((cov && cov.towns || []).map((t) => t.geoid));
+  const towns = m.towns.filter((t) => covered.has(t.geoid) || (cov && cov.hq && cov.hq.geoid === t.geoid));
+  const townAt = () => towns.map((t) => { const at = labelAt(t.rings); return at && fits(at[0], at[1], t.label.toUpperCase(), 'middle', 10.5) ? txt('m-tl', at, t.label) : ''; });
+  // scale bar: a round number of km (or miles' worth of km) about 120 px long
+  const kmPerPx = (x1 - x0) * 111.32 * Math.cos((y0 + y1) / 2 * Math.PI / 180) / W;
+  const mi = [0.25, 0.5, 1, 2, 5, 10, 20, 50].reduce((best, v) => v * 1.609 / kmPerPx <= 160 ? v : best, 0.25);
+  const sl = mi * 1.609 / kmPerPx;
+  // stations within a few pixels of each other (often one station entered twice) share a marker
+  const st = [];
+  for (const s of stations) {
+    if (s.lat == null || s.lon == null || s.placeholder || s.log_only) continue;
+    const x = px(s.lon), y = py(s.lat), near = st.find((o) => Math.hypot(o.x - x, o.y - y) < 10);
+    if (near) near.names.push([s.name, s.address].filter(Boolean).join(', ')); else st.push({ x, y, name: s.name, names: [[s.name, s.address].filter(Boolean).join(', ')] });
+  }
+  if (!st.length && d.lat != null && d.lon != null)   // no stations on the map: mark the headquarters
+    st.push({ x: px(d.lon), y: py(d.lat), name: 'Headquarters', names: ['Headquarters' + (d.address ? ', ' + d.address : '')] });
+  // labels go in priority order (stations, places, districts, towns); one that would overlap a label
+  // or marker already placed is left out
+  const taken = st.map((o) => [o.x - 7, o.y - 7, o.x + 7, o.y + 7]);
+  const fits = (x, y, s, anchor, size = 12) => {
+    const w = String(s).length * size * 0.56, h = size + 2;
+    const b = anchor === 'start' ? [x - 1, y - h + 3, x + w, y + 3] : [x - w / 2, y - h + 3, x + w / 2, y + 3];
+    if (b[0] < 2 || b[2] > W - 2 || b[1] < 2 || b[3] > H - 2) return false;
+    if (taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) return false;
+    taken.push(b);
+    return true;
+  };
+  const stLabels = st.length <= 8 ? st.map((o) => o.name && fits(o.x, o.y + 19, o.name, 'middle', 11) ? txt('m-stl', [o.x, o.y + 19], o.name) : '') : [];
+  const plDots = [], plLabels = [];
+  for (const p of m.places) {
+    const x = px(p.lon), y = py(p.lat);
+    if (!inView(x, y, 4)) continue;
+    plDots.push(`<circle class="m-pd" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5"/>`);
+    taken.push([x - 3, y - 3, x + 3, y + 3]);
+  }
+  for (const p of m.places) {
+    const x = px(p.lon), y = py(p.lat);
+    if (inView(x, y, 4) && fits(x + 5, y - 4, p.name, 'start', 11)) plLabels.push(txt('m-pl', [x + 5, y - 4], p.name, 'start'));
+  }
+  const nbs = m.neighbors.map((n) => ({ ...n, at: labelAt(n.rings) }));
+  for (const n of nbs) if (n.at && !fits(n.at[0], n.at[1], n.short)) n.hide = true;
+  const desc = m.district
+    ? `Map of ${d.department}'s district as drawn in NERIS, with ${st.length} station${st.length === 1 ? '' : 's'} and ${nbs.length} neighboring district${nbs.length === 1 ? '' : 's'}.`
+    : `Map around ${d.department}'s stations and headquarters; the department hasn't drawn its district in NERIS.`;
+  const townLabels = townAt();
+  const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(desc)}">
+    ${nbs.map((n) => `<a href="#/dept/${esc(n.id)}" tabindex="-1"><title>${esc(n.short)}</title><path class="m-nb" fill-rule="evenodd" d="${path(n.rings)}"/></a>`).join('')}
+    ${m.district ? `<path class="m-own" style="stroke:none" d="${path(m.district)}"/>` : ''}
+    ${m.water.map((w) => `<path class="m-water" d="${path(w)}"/>`).join('')}
+    ${m.district ? `<path class="m-own" style="fill:none" d="${path(m.district)}"/>` : ''}
+    ${towns.map((t) => `<path class="m-town" d="${path(t.rings)}"/>`).join('')}
+    ${townLabels.join('')}
+    ${nbs.map((n) => n.at && !n.hide ? `<a href="#/dept/${esc(n.id)}" tabindex="-1">${txt('m-nbl', n.at, n.short)}</a>` : '').join('')}
+    ${plDots.join('')}${plLabels.join('')}
+    ${st.map((o, i) => `<g><title>${esc(o.names.join('; '))}</title><rect class="m-st" x="${(o.x - 6).toFixed(1)}" y="${(o.y - 6).toFixed(1)}" width="12" height="12" rx="2"/>${stLabels[i] || ''}</g>`).join('')}
+    <path class="m-scale" d="M20 ${H - 26}v6h${sl.toFixed(1)}v-6"/>${txt('m-nbl', [20, H - 30], `${mi} mi`, 'start')}
+  </svg>`;
+  const zoom = Math.max(8, Math.min(16, Math.round(Math.log2(360 / (x1 - x0)) + 1)));
+  const osm = `https://www.openstreetmap.org/#map=${zoom}/${((y0 + y1) / 2).toFixed(4)}/${((x0 + x1) / 2).toFixed(4)}`;
+  const nbLinks = nbs.filter((n) => n.at).sort((a, b) => a.short.localeCompare(b.short));
+  return `<section class="fd-card fd-map"><h2 class="fd-card-h">District map</h2>
+    <p class="fd-card-sub">${m.district ? 'The area the department drew as its jurisdiction in NERIS' : 'This department hasn\'t drawn its jurisdiction in NERIS, so the map is centred on its stations and headquarters'}, with neighboring districts (click one to open it), town lines and named places in the district.</p>
+    <div class="fd-mapwrap" tabindex="0" aria-label="District map (scrolls sideways on narrow screens)">${svg}</div>
+    <div class="fd-maplegend">${m.district ? '<span><i style="background:var(--c2);opacity:.5"></i>This district</span>' : ''}<span><i style="border:1.5px solid var(--chart-muted)"></i>Neighboring districts</span>
+      ${towns.length ? '<span><i style="border-top:1.5px dashed var(--muted);height:0;border-radius:0"></i>Town lines</span>' : ''}<span><i style="background:var(--fg)"></i>Stations</span>${m.water.length ? '<span><i style="background:var(--water)"></i>Water</span>' : ''}
+      <span><a href="${osm}" target="_blank" rel="noopener noreferrer">Open this area in OpenStreetMap ↗</a></span></div>
+    ${nbLinks.length ? `<p class="fd-card-sub" style="margin-top:8px">Neighboring districts: ${nbLinks.map((n) => `<a href="#/dept/${esc(n.id)}">${esc(n.short)}</a>`).join(', ')}.</p>` : ''}
+    <p class="fd-card-sub">Boundaries: NERIS (each department's own drawing), Census Bureau town lines and water areas. A district a department drew loosely, or overlapping its neighbor, shows that way here.</p>
+  </section>`;
 }
 function radioCard(r) {
   if (!r) return '';

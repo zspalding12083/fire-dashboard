@@ -202,6 +202,12 @@ CREATE TABLE IF NOT EXISTS place_dept (
   gaz_id INTEGER, neris_id TEXT, share REAL, zip TEXT, PRIMARY KEY (gaz_id, neris_id)
 );
 CREATE INDEX IF NOT EXISTS place_dept_dept ON place_dept(neris_id);
+-- outlines for the department map: kind 'dept' (NERIS jurisdiction, key neris_id), 'muni' (Census
+-- county subdivision, key GEOID) or 'water' (Census water area of 0.1 km² or more); rings as JSON
+CREATE TABLE IF NOT EXISTS shapes (
+  kind TEXT, key TEXT, state TEXT, x0 REAL, y0 REAL, x1 REAL, y1 REAL, rings TEXT, PRIMARY KEY (kind, key)
+);
+CREATE INDEX IF NOT EXISTS shapes_box ON shapes(kind, x0, x1);
 CREATE TABLE IF NOT EXISTS nfirs_codes (
   field TEXT, code TEXT, descr TEXT, PRIMARY KEY (field, code)
 );
@@ -437,8 +443,10 @@ def fetch_small(state, log, hist_due=False):
     except Exception as e:   # noqa: BLE001 - an extra: the previous counts are kept
         log(f"  census counts skipped: {e}")
         out["county_census"] = None
+    keep = {}
     out["coverage"], out["place_dept"], out["dept_pop"], out["muni_pop"], out["census_hist"] = coverage(
-        state, p, out["municipalities"], out["places"], log, hist_due)
+        state, p, out["municipalities"], out["places"], log, hist_due, keep)
+    out["juris_shapes"], out["water_shapes"] = keep.get("juris"), keep.get("water")
     return out
 
 
@@ -504,11 +512,29 @@ def _zip_hamlets(state, places, juris, water, inside, log):
 HIST_DAYS = 90   # 2000 and 2010 blocks are counted into today's districts and towns this often
 
 
-def coverage(state, prefix, munis, places, log, hist_due=False):
+MAP_WATER_M2 = 100_000   # smaller ponds aren't drawn on the department map
+
+
+def shape_rows(kind, items, state):
+    """shapes rows from (key, rings): coordinates rounded to about a metre; a key listed more than once
+    (a department with several boundary features) gets all its rings."""
+    merged = {}
+    for key, rings in items:
+        merged.setdefault(str(key), []).extend(rings)
+    out = []
+    for key, rings in merged.items():
+        rings = [[[round(x, 5), round(y, 5)] for x, y in r] for r in rings if len(r) >= 3]
+        b = geo.bbox(rings)
+        if b:
+            out.append((kind, str(key), state, *b, json.dumps(rings, separators=(",", ":"))))
+    return out
+
+
+def coverage(state, prefix, munis, places, log, hist_due=False, keep=None):
     """([(neris_id, muni, share, town_share)], [(gaz_id, neris_id)]): how much of each department's own jurisdiction
     boundary (land only, rivers and lakes left out) lies in each municipality, and which named places
     each boundary contains. None, None if the boundaries can't be had: the previous ones are kept
-    then, as this is an extra."""
+    then, as this is an extra. `keep`, a dict, gets the boundaries and water areas for the map."""
     if not munis:
         return None, None, None, None, None
     try:
@@ -523,6 +549,9 @@ def coverage(state, prefix, munis, places, log, hist_due=False):
         areas = geo.land_areas(juris, mp, water)
         town_land = {g: land for g, (land, _) in geo.land_areas(mp, [], water).items()}
         inside = geo.containing(juris, [(p["gaz_id"], p["lon"], p["lat"]) for p in places]) if places else None
+        if keep is not None:
+            keep["juris"] = juris
+            keep["water"] = [r for r in water if geo.area_m2(r) >= MAP_WATER_M2]
     except Exception as e:   # noqa: BLE001 - towns fall back to station locations
         log(f"  jurisdiction boundaries skipped: {e}")
         return None, None, None, None, None
@@ -617,6 +646,15 @@ def write_state(db, state, raw):
     munis = raw.get("municipalities") or []
     where = geo.Locator([(a["GEOID"], rings) for a, rings in munis])
     with db:
+        if munis:
+            db.execute("DELETE FROM shapes WHERE kind='muni' AND state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO shapes VALUES (?,?,?,?,?,?,?,?)",
+                           shape_rows("muni", [(a["GEOID"], r) for a, r in munis], state))
+        if raw.get("juris_shapes") is not None:
+            db.execute("DELETE FROM shapes WHERE kind IN ('dept','water') AND state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO shapes VALUES (?,?,?,?,?,?,?,?)",
+                           shape_rows("dept", raw["juris_shapes"], state)
+                           + shape_rows("water", [(f"{state}-{i}", r) for i, r in enumerate(raw["water_shapes"] or [])], state))
         if munis:
             db.execute("DELETE FROM municipalities WHERE state=?", (state,))
             db.executemany("INSERT OR REPLACE INTO municipalities VALUES (?,?,?,?,?)", [
@@ -798,7 +836,7 @@ def drop_state(db, state):
             db.execute(f"DELETE FROM {t} WHERE {c} >= ? AND {c} < ?", (lo, hi))
         db.execute(f"DROP TABLE IF EXISTS {inc_table(state)}")
         db.execute("DELETE FROM fcc_freq WHERE usi IN (SELECT usi FROM fcc_license WHERE state=?)", (state,))
-        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc", "muni_pop"):
+        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc", "muni_pop", "shapes"):
             db.execute(f"DELETE FROM {t} WHERE state=?", (state,))
         db.execute("DELETE FROM loaded_states WHERE state=?", (state,))
         db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,NULL,?,?)",

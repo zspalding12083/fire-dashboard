@@ -214,3 +214,106 @@ def containing(polygons, points):
             if _inside(x, y, rings):
                 out.append((pk, key))
     return out
+
+
+# ---------- shapes for the department map ----------
+
+def bbox(rings):
+    """(west, south, east, north) of rings, or None when there are no points."""
+    pts = [p for r in rings for p in r]
+    if not pts:
+        return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def area_m2(rings):
+    """Rough area in square metres (outer rings minus holes, by the even-odd sign of each ring)."""
+    tot = 0.0
+    for r in rings:
+        if len(r) < 3:
+            continue
+        k = math.cos(math.radians(r[0][1]))
+        s = 0.0
+        for (x0, y0), (x1, y1) in zip(r, r[1:] + r[:1]):
+            s += (x0 * k) * y1 - (x1 * k) * y0
+        tot += s / 2
+    return abs(tot) * 111_320 ** 2
+
+
+def _clip_edge(pts, inside, cross):
+    out = []
+    for i, cur in enumerate(pts):
+        prev = pts[i - 1]
+        if inside(cur):
+            if not inside(prev):
+                out.append(cross(prev, cur))
+            out.append(cur)
+        elif inside(prev):
+            out.append(cross(prev, cur))
+    return out
+
+
+def clip(rings, box):
+    """Rings cut to the box (west, south, east, north), edge by edge (Sutherland-Hodgman). Good enough
+    for drawing: a ring that leaves and comes back can gain a stretch along the box edge, so callers
+    cut to a box a little larger than what is shown."""
+    x0, y0, x1, y1 = box
+
+    def at_x(x):
+        return lambda a, b: [x, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])]
+
+    def at_y(y):
+        return lambda a, b: [a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]), y]
+
+    out = []
+    for r in rings:
+        b = bbox([r])
+        if not b or b[2] < x0 or b[0] > x1 or b[3] < y0 or b[1] > y1:
+            continue
+        if b[0] >= x0 and b[2] <= x1 and b[1] >= y0 and b[3] <= y1:
+            out.append(r)
+            continue
+        pts = list(r[:-1] if len(r) > 1 and r[0] == r[-1] else r)
+        for inside, cross in ((lambda p: p[0] >= x0, at_x(x0)), (lambda p: p[0] <= x1, at_x(x1)),
+                              (lambda p: p[1] >= y0, at_y(y0)), (lambda p: p[1] <= y1, at_y(y1))):
+            if not pts:
+                break
+            pts = _clip_edge(pts, inside, cross)
+        if len(pts) >= 3:
+            out.append(pts)
+    return out
+
+
+def simplify(rings, tol):
+    """Rings with points closer than `tol` degrees to the line through their neighbours dropped
+    (Ramer-Douglas-Peucker, longitude scaled by the cosine of the latitude); rings that shrink below a
+    triangle are left out."""
+    out = []
+    for r in rings:
+        if len(r) < 4:
+            continue
+        k = math.cos(math.radians(r[0][1]))
+        pts = [(p[0] * k, p[1]) for p in r]
+        keep = [False] * len(pts)
+        keep[0] = keep[-1] = True
+        stack = [(0, len(pts) - 1)]
+        while stack:
+            a, b = stack.pop()
+            (ax, ay), (bx, by) = pts[a], pts[b]
+            dx, dy = bx - ax, by - ay
+            norm = math.hypot(dx, dy)
+            far, best = None, tol
+            for i in range(a + 1, b):
+                px, py = pts[i]
+                d = abs(dx * (ay - py) - dy * (ax - px)) / norm if norm else math.hypot(px - ax, py - ay)
+                if d > best:
+                    far, best = i, d
+            if far is not None:
+                keep[far] = True
+                stack += [(a, far), (far, b)]
+        s = [r[i] for i in range(len(r)) if keep[i]]
+        if len(s) >= 4 or (len(s) == 3 and s[0] != s[-1]):
+            out.append(s)
+    return out

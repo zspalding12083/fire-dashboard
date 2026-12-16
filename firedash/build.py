@@ -6,7 +6,7 @@ import math
 import re
 from collections import Counter, defaultdict
 
-from . import store
+from . import geo, store
 from .nfirs import CATS as NFIRS_CATS, PREFIX_41 as NFIRS_PREFIX_41
 from .store import STATE_NAMES, STATES, county_name, id_range, inc_table
 
@@ -729,6 +729,69 @@ def _coverage(v, d):
             "census": p[0] if p else None}
 
 
+MAP_ASPECT = 1.5      # the map is drawn 3:2 wide; the view is widened or heightened to that shape
+MAP_DETAIL = 900      # outlines are simplified to about one map pixel at this width
+
+
+def _map(v, d, stations):
+    """What the department page's district map draws: the department's own NERIS jurisdiction, the
+    neighbouring jurisdictions, town lines, larger water areas and named places, cut to the area shown
+    and simplified to the map's scale. None before the first refresh that stores outlines."""
+    if not _has(v, "shapes") or not v.q("SELECT 1 FROM shapes LIMIT 1"):
+        return None
+    own = v.q("SELECT rings, x0, y0, x1, y1 FROM shapes WHERE kind='dept' AND key=?", d["neris_id"])
+    if own:
+        x0, y0, x1, y1 = own[0]["x0"], own[0]["y0"], own[0]["x1"], own[0]["y1"]
+    else:   # no boundary drawn: frame the stations and the headquarters
+        pts = [(s["lon"], s["lat"]) for s in stations if s["lon"] is not None and s["lat"] is not None and not s["placeholder"]]
+        if d["lon"] is not None and d["lat"] is not None:
+            pts.append((d["lon"], d["lat"]))
+        if not pts:
+            return None
+        x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+        y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    k = math.cos(math.radians((y0 + y1) / 2))
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    h = max((y1 - y0) * 1.15, (x1 - x0) * k * 1.15 / MAP_ASPECT, 0.03)   # degrees of latitude shown; at least ~3 km
+    view = [cx - h * MAP_ASPECT / k / 2, cy - h / 2, cx + h * MAP_ASPECT / k / 2, cy + h / 2]
+    m = h * 0.1   # cut a little outside the view so cut edges stay out of sight
+    box = (view[0] - m / k, view[1] - m, view[2] + m / k, view[3] + m)
+    tol = h * MAP_ASPECT / MAP_DETAIL
+
+    def near(kind, extra=""):
+        return v.q(f"""SELECT key, rings FROM shapes WHERE kind=? AND x0 <= ? AND x1 >= ? AND y0 <= ? AND y1 >= ? {extra}""",
+                   kind, box[2], box[0], box[3], box[1])
+
+    def fit(rings, t=tol, min_px=0):
+        out = []
+        for r in geo.simplify(geo.clip(json.loads(rings), box), t):
+            b = geo.bbox([r])
+            if (b[2] - b[0]) * k >= min_px * tol or b[3] - b[1] >= min_px * tol:
+                out.append([[round(x, 5), round(y, 5)] for x, y in r])
+        return out
+
+    names = {r["neris_id"]: short_name(r["name"]) for r in v.q("SELECT neris_id, name FROM departments")}
+    neighbors = []
+    for r in near("dept"):
+        if r["key"] == d["neris_id"]:
+            continue
+        rings = fit(r["rings"])
+        if rings:
+            neighbors.append({"id": r["key"], "short": names.get(r["key"]) or r["key"], "rings": rings})
+    towns = []
+    labels = {r["geoid"]: r["label"] for r in v.q("SELECT geoid, label FROM municipalities")}
+    for r in near("muni"):
+        rings = fit(r["rings"])
+        if rings:
+            towns.append({"geoid": r["key"], "label": labels.get(r["key"], ""), "rings": rings})
+    water = [w for w in (fit(r["rings"], tol * 2, 4) for r in near("water")) if w]   # coarser; specks left out
+    places = v.q("""SELECT p.name, p.lon, p.lat FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
+                    WHERE x.neris_id=? ORDER BY p.name""", d["neris_id"]) if _has(v, "place_dept") else []
+    return {"view": [round(x, 5) for x in view], "district": fit(own[0]["rings"]) if own else None,
+            "neighbors": neighbors, "towns": towns, "water": water,
+            "places": [p for p in places if p["lon"] is not None and p["lat"] is not None]}
+
+
 def department(db, neris_id, month=None):
     st = store.BY_FIPS.get(neris_id[2:4])
     if not st:
@@ -862,4 +925,5 @@ def department(db, neris_id, month=None):
         } for r in sorted(rows, key=lambda r: r["call_local"], reverse=True)[:RECENT_MAX]],
     }
     return {"meta": meta, "department": profile, "stations": stations, "unit_types": unit_types,
-            "monthly": months_out, "detail": detail, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d)}
+            "monthly": months_out, "detail": detail, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d),
+            "map": _map(v, d, stations)}
