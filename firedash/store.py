@@ -49,6 +49,9 @@ BY_FIPS = {v[0]: k for k, v in STATES.items()}
 # Census county names by state FIPS then county FIPS (TIGERweb, 2026), plus Connecticut's pre-2022
 # counties, which some NERIS ids still use.
 COUNTIES = json.loads(resources.files("firedash").joinpath("counties.json").read_text())
+# local corrections to NERIS data (see the file's _about)
+CORRECTIONS = json.loads(resources.files("firedash").joinpath("corrections.json").read_text())
+STRAY_KM = 10   # a piece of a department's drawing farther than this from the rest is taken as a drawing error
 COUNTIES["09"].update({"001": "Fairfield County", "003": "Hartford County", "005": "Litchfield County",
                        "007": "Middlesex County", "009": "New Haven County", "011": "New London County",
                        "013": "Tolland County", "015": "Windham County"})
@@ -210,6 +213,11 @@ CREATE TABLE IF NOT EXISTS shapes (
 );
 CREATE INDEX IF NOT EXISTS shapes_box ON shapes(kind, x0, x1);
 -- district maps' roads, railroads and detailed water, fetched from Census TIGER the first time a map needs a tile (ROAD_TILE degrees square)
+-- why a department's NERIS boundary isn't used as drawn: kind 'corrected' (left out, see corrections.json)
+-- or 'stray' (far-away pieces left out); detail is JSON
+CREATE TABLE IF NOT EXISTS boundary_notes (
+  neris_id TEXT PRIMARY KEY, state TEXT, kind TEXT, note TEXT, detail TEXT
+);
 CREATE TABLE IF NOT EXISTS road_tiles (
   tile TEXT PRIMARY KEY, fetched REAL, roads TEXT
 );
@@ -454,10 +462,17 @@ def fetch_small(state, log, hist_due=False):
     except Exception as e:   # noqa: BLE001 - an extra: the previous counts are kept
         log(f"  census counts skipped: {e}")
         out["county_census"] = None
-    keep = {}
+    keep, anchors = {}, {}
+    for d in out["departments"]:
+        if d.get("_lon") is not None:
+            anchors.setdefault(d["neris_id"], []).append((d["_lon"], d["_lat"]))
+    for s_ in out["stations"]:
+        if s_.get("_lon") is not None:
+            anchors.setdefault(s_["department_neris_id"], []).append((s_["_lon"], s_["_lat"]))
     out["coverage"], out["place_dept"], out["dept_pop"], out["muni_pop"], out["census_hist"] = coverage(
-        state, p, out["municipalities"], out["places"], log, hist_due, keep)
+        state, p, out["municipalities"], out["places"], log, hist_due, keep, anchors)
     out["juris_shapes"], out["water_shapes"] = keep.get("juris"), keep.get("water")
+    out["boundary_notes"] = keep.get("notes")
     return out
 
 
@@ -541,7 +556,62 @@ def shape_rows(kind, items, state):
     return out
 
 
-def coverage(state, prefix, munis, places, log, hist_due=False, keep=None):
+def clean_juris(juris, anchors, log):
+    """Departments' NERIS boundaries with known-wrong ones (corrections.json) and far-away stray pieces
+    left out: (juris, notes). anchors: {neris_id: [(lon, lat), ...]} of its headquarters and stations;
+    the piece nearest them is the district, with any other piece within STRAY_KM of it. notes:
+    {neris_id: (kind, note, detail)}."""
+    fixes = CORRECTIONS.get("boundaries", {})
+    out, notes = [], {}
+
+    def signed(r):
+        return sum(r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1] for i in range(len(r) - 1)) / 2
+
+    def gap_km(a, b):   # distance between two bounding boxes
+        k = math.cos(math.radians((a[1] + a[3]) / 2))
+        dx = max(0.0, b[0] - a[2], a[0] - b[2]) * k * 111.32
+        dy = max(0.0, b[1] - a[3], a[1] - b[3]) * 111.32
+        return math.hypot(dx, dy)
+    for nid, rings in juris:
+        fix = fixes.get(nid)
+        if fix and not fix.get("use", True):
+            notes[nid] = ("corrected", fix["note"], json.dumps({"reported": fix.get("reported")}))
+            continue
+        outers = [r for r in rings if signed(r) < 0]   # ArcGIS outer rings run clockwise; holes the other way
+        if len(outers) < 2:
+            out.append((nid, rings))
+            continue
+        parts = {id(o): [o] for o in outers}
+        for r in rings:
+            if signed(r) >= 0:   # a hole goes with the outer ring around it
+                owner = next((o for o in outers if geo._inside(r[0][0], r[0][1], [o])), None)
+                if owner is not None:
+                    parts[id(owner)].append(r)
+        parts = list(parts.values())
+        pts = anchors.get(nid) or []
+
+        def score(p):   # stations and headquarters inside, then nearness to them, then size
+            b = geo.bbox(p)
+            inside = sum(1 for x, y in pts if geo._inside(x, y, p))
+            near = min((gap_km(b, (x, y, x, y)) for x, y in pts), default=0.0)
+            return (-inside, near, -geo.area_m2(p))
+        main = min(parts, key=score)
+        mb = geo.bbox(main)
+        kept = [p for p in parts if p is main or gap_km(mb, geo.bbox(p)) <= STRAY_KM]
+        dropped = [p for p in parts if not any(p is k for k in kept)]
+        out.append((nid, [r for p in kept for r in p]))
+        if dropped:
+            far = [{"km": round(gap_km(mb, geo.bbox(p))), "km2": round(geo.area_m2(p) / 1e6, 1),
+                    "at": [round(sum(geo.bbox(p)[i] for i in (0, 2)) / 2, 4), round(sum(geo.bbox(p)[i] for i in (1, 3)) / 2, 4)]}
+                   for p in dropped]
+            notes[nid] = ("stray", None, json.dumps(far))
+    if notes:
+        log(f"  boundaries: {sum(1 for v in notes.values() if v[0] == 'corrected')} left out by correction, "
+            f"{sum(1 for v in notes.values() if v[0] == 'stray')} with far-away pieces left out")
+    return out, notes
+
+
+def coverage(state, prefix, munis, places, log, hist_due=False, keep=None, anchors=None):
     """([(neris_id, muni, share, town_share)], [(gaz_id, neris_id)]): how much of each department's own jurisdiction
     boundary (land only, rivers and lakes left out) lies in each municipality, and which named places
     each boundary contains. None, None if the boundaries can't be had: the previous ones are kept
@@ -550,7 +620,9 @@ def coverage(state, prefix, munis, places, log, hist_due=False, keep=None):
         return None, None, None, None, None
     try:
         log(f"{state}: fetching jurisdiction boundaries ...")
-        juris = sources.jurisdictions(prefix)
+        juris, notes = clean_juris(sources.jurisdictions(prefix), anchors or {}, log)
+        if keep is not None:
+            keep["notes"] = notes
         xs = [p[0] for _, rings in munis for r in rings for p in r]
         ys = [p[1] for _, rings in munis for r in rings for p in r]
         log(f"  {len(juris)} boundaries; fetching water areas ...")
@@ -665,6 +737,10 @@ def write_state(db, state, raw):
             db.execute("DELETE FROM shapes WHERE kind='muni' AND state=?", (state,))
             db.executemany("INSERT OR REPLACE INTO shapes VALUES (?,?,?,?,?,?,?,?)",
                            shape_rows("muni", [(a["GEOID"], r) for a, r in munis], state))
+        if raw.get("boundary_notes") is not None:
+            db.execute("DELETE FROM boundary_notes WHERE state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO boundary_notes VALUES (?,?,?,?,?)",
+                           [(k, state, kind, note, detail) for k, (kind, note, detail) in raw["boundary_notes"].items()])
         if raw.get("juris_shapes") is not None:
             db.execute("DELETE FROM shapes WHERE kind IN ('dept','water') AND state=?", (state,))
             db.executemany("INSERT OR REPLACE INTO shapes VALUES (?,?,?,?,?,?,?,?)",
@@ -851,7 +927,7 @@ def drop_state(db, state):
             db.execute(f"DELETE FROM {t} WHERE {c} >= ? AND {c} < ?", (lo, hi))
         db.execute(f"DROP TABLE IF EXISTS {inc_table(state)}")
         db.execute("DELETE FROM fcc_freq WHERE usi IN (SELECT usi FROM fcc_license WHERE state=?)", (state,))
-        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc", "muni_pop", "shapes"):
+        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc", "muni_pop", "shapes", "boundary_notes"):
             db.execute(f"DELETE FROM {t} WHERE state=?", (state,))
         db.execute("DELETE FROM loaded_states WHERE state=?", (state,))
         db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,NULL,?,?)",

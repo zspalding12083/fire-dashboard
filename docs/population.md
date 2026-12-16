@@ -105,21 +105,52 @@ area full of summer homes it could be many more.
 ## Overlapping districts
 
 Departments draw their own boundaries in NERIS, and neighbors' drawings don't always agree. When
-two districts overlap, a block whose internal point is in the overlap counts **for both**.
+two districts overlap, a block whose internal point is in the overlap counts **for both**, so adding up
+neighboring districts' figures can count the same people twice. Town and county figures can't
+double-count like this: census blocks fit exactly inside towns and counties.
 
-In the Town of New Paltz, the Lake Mohonk Hose Company #1 and New Paltz Fire Department drawings
-overlap by about 83 km², and every populated block in the Mohonk district is also inside the New Paltz
-one:
+## Drawing errors, and how the dashboard handles them
 
-| | People in the district |
+The count is only as good as the drawing, and some drawings are plainly wrong. The dashboard deals
+with two kinds.
+
+### Pieces far from the district
+
+A department's drawing can have several pieces, for example a detached area it covers by contract. But
+56 of New York's 1,605 drawings (December 2026) have a piece more than 10 km from the rest of the
+district, and 51 of those are more than 25 km away, some at the other end of the state. Those are
+mistakes made while drawing, not areas the department protects.
+
+The Roosevelt Fire District (Town of Hyde Park, Dutchess County) is one. Besides its district along
+the Hudson, its NERIS drawing has a 70 km² piece near Watkins Glen, 249 km away, and a 2.4 km² piece on
+Long Island, 97 km away. Counted as drawn, its district had 26,311 people, and its map was zoomed out to
+cover half the state.
+
+So at each refresh the dashboard finds the piece of a drawing nearest the department's stations and
+headquarters, keeps it and any other piece within 10 km of it, and leaves the rest out of the map and
+the population count. The department page says which pieces were left out, how big they are, and
+where.
+
+### Drawings known to be wrong
+
+Some errors can't be spotted automatically. Lake Mohonk Hose Company #1 protects the Mohonk Mountain
+House and its grounds, but the district it drew in NERIS covers most of the Town of New Paltz, which
+the New Paltz Fire Department protects (town and village). Counted as drawn, it showed 7,083 people,
+every one of them also inside the New Paltz Fire Department's district:
+
+| | People in the district, as drawn |
 |---|---|
 | Lake Mohonk Hose Company #1 | 7,083 |
 | New Paltz Fire Department | 14,407 |
 | Added together | 21,490 |
 | Different people actually living there | 14,407 |
 
-So adding up neighboring districts' figures can count the same people twice. Town and county figures
-can't double-count like this: census blocks fit exactly inside towns and counties.
+Drawings like this are listed in the dashboard's
+[corrections file](../firedash/corrections.json) with a note explaining why. A listed drawing isn't
+used at all: no district on the map, no district population and no town coverage from it, and the
+department page shows the note instead. An entry should be removed once the department fixes its
+drawing in NERIS. The real fix is always there: departments can update their jurisdiction in
+NERIS themselves.
 
 ## The district and its town
 
@@ -174,7 +205,7 @@ other side.
 ## Limits
 
 - **Only as good as the boundary.** If a department drew its district roughly, or left part of its
-  area out, the count follows the drawing. The map on the department page shows what was drawn.
+  area out, the count follows the drawing (apart from the corrections above). The map on the department page shows what was drawn.
 - **People where they live.** The census counts residents at home. Commuters, students away at
   school, summer residents, campers and visitors aren't in it, though they may be a big part of a
   department's calls.

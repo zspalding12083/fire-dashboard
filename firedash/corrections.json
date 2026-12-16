@@ -1,0 +1,10 @@
+{
+  "_about": "Local corrections to NERIS data, for things the source gets wrong. boundaries: a department whose NERIS jurisdiction drawing is known to be wrong; use false leaves it out (no district on the map, no district population, no town coverage from it) and the note is shown on the department page. Remove an entry once the department fixes its drawing in NERIS.",
+  "boundaries": {
+    "FD36111665": {
+      "use": false,
+      "note": "Lake Mohonk Hose Company #1 protects the Mohonk Mountain House and its grounds, not the Town of New Paltz. The New Paltz Fire Department covers both the town and the village. The district this company drew in NERIS covers most of the town, so this dashboard doesn't use it.",
+      "reported": "2026-12-16"
+    }
+  }
+}

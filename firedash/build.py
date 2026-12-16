@@ -854,6 +854,32 @@ def _map(v, d, stations):
             "places": [p for p in places if p["lon"] is not None and p["lat"] is not None]}
 
 
+def _boundary_note(v, d):
+    """Why the department's NERIS boundary isn't used as drawn, or None: {"kind": "corrected", "note"} or
+    {"kind": "stray", "pieces": [{"km", "km2", "town"}]}."""
+    if not _has(v, "boundary_notes"):
+        return None
+    r = v.q("SELECT kind, note, detail FROM boundary_notes WHERE neris_id=?", d["neris_id"])
+    if not r:
+        return None
+    r = r[0]
+    if r["kind"] == "corrected":
+        return {"kind": "corrected", "note": r["note"]}
+    pieces = []
+    for p in json.loads(r["detail"] or "[]"):
+        x, y = p["at"]
+        town = None
+        for m in v.q("SELECT key, rings FROM shapes WHERE kind='muni' AND x0 <= ? AND x1 >= ? AND y0 <= ? AND y1 >= ?", x, x, y, y):
+            if geo._inside(x, y, json.loads(m["rings"])):
+                lab = v.q("SELECT name, county FROM municipalities WHERE geoid=?", m["key"])
+                if lab:
+                    cn = county_name(lab[0]["county"])
+                    town = lab[0]["name"] + (f", {cn}" if cn else "")
+                break
+        pieces.append({"km": p["km"], "km2": p["km2"], "town": town})
+    return {"kind": "stray", "pieces": pieces}
+
+
 def department(db, neris_id, month=None):
     st = store.BY_FIPS.get(neris_id[2:4])
     if not st:
@@ -866,7 +892,8 @@ def department(db, neris_id, month=None):
     meta = v.meta()
     history = dept_history(db, st, d["nfirs_fdid"]) if d["nfirs_fdid"] else None
     if "year" not in meta or not v.has_incidents():
-        return {"meta": meta, "department": d, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d)}
+        return {"meta": meta, "department": d, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d),
+                "boundary": _boundary_note(v, d)}
     tbl = inc_table(st)
     year = str(meta["year"])
     if month and not re.fullmatch(r"\d{4}-\d{2}", month):
@@ -988,4 +1015,4 @@ def department(db, neris_id, month=None):
     }
     return {"meta": meta, "department": profile, "stations": stations, "unit_types": unit_types,
             "monthly": months_out, "detail": detail, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d),
-            "map": _map(v, d, stations)}
+            "map": _map(v, d, stations), "boundary": _boundary_note(v, d)}

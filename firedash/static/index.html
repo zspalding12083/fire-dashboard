@@ -117,9 +117,11 @@ tr[tabindex]{cursor:pointer}
 .fd-mapctl button{width:32px;height:32px;font-size:18px;line-height:1;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .fd-mapctl button:hover{border-color:var(--primary);color:var(--primary)}
 .fd-maphint{margin-top:6px}
+.fd-bnote{margin:6px 0 10px;padding:8px 12px;border-left:3px solid var(--warn);background:var(--panel);font-size:14px;line-height:1.45}
 .fd-howlist{margin:6px 0 0;padding-left:20px;line-height:1.5}
 .fd-howlist li{margin:0 0 6px}
-.fd-map svg{display:block;width:100%;min-width:600px;height:auto;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.fd-mapclip{min-width:600px;overflow:hidden;border:1px solid var(--line);border-radius:6px;touch-action:manipulation}
+.fd-map svg{display:block;width:100%;height:auto;background:var(--bg);transform-origin:0 0}
 .fd-map .m-water{fill:var(--water);stroke:none;pointer-events:none}
 .fd-map .m-roads path{fill:none;stroke-linecap:round;stroke-linejoin:round}
 .fd-map .m-r1{stroke:var(--road1);stroke-width:3}
@@ -1109,7 +1111,7 @@ async function viewDept(id, month, hyear) {
           <dt>Type</dt><dd>${esc(d.type || '—')}</dd><dt>Mailing address</dt><dd>${esc([d.address, titleCase(d.city || '')].filter(Boolean).join(', ') || '—')}</dd>
           <dt>GPS (headquarters)</dt><dd>${gpsHtml(d.lat, d.lon) || '<span class="fd-muted">Not on the NERIS map</span>'}</dd>${coverageRows(data.coverage)}
           <dt>Firefighters</dt><dd>${esc(ff)}</dd><dt>Population protected</dt><dd>${fmt(d.population_protected)} <span class="fd-muted">(the department's own figure in NERIS)</span></dd>
-          <dt>Population in its district</dt><dd>${data.coverage && data.coverage.census ? `${fmt(data.coverage.census.population)} people, ${fmt(data.coverage.census.housing_units)} housing units <span class="fd-muted">(2020 Census blocks inside its NERIS jurisdiction; <a href="#pop-how" class="fd-jump">how it's counted</a>)</span>` : '<span class="fd-muted">No jurisdiction boundary in NERIS to count from</span>'}</dd>
+          <dt>Population in its district</dt><dd>${data.coverage && data.coverage.census ? `${fmt(data.coverage.census.population)} people, ${fmt(data.coverage.census.housing_units)} housing units <span class="fd-muted">(2020 Census blocks inside its NERIS jurisdiction; <a href="#pop-how" class="fd-jump">how it's counted</a>)</span>` : data.boundary && data.boundary.kind === 'corrected' ? `<span class="fd-muted">Not counted: ${boundaryText(data.boundary)}</span>` : '<span class="fd-muted">No jurisdiction boundary in NERIS to count from</span>'}${data.boundary && data.boundary.kind === 'stray' ? ' <span class="fd-muted">Far-away pieces of its NERIS drawing are left out (see the map).</span>' : ''}</dd>
           <dt>Stations</dt><dd>${fmt(d.stations_listed)} listed${d.stations_with_apparatus !== null ? `, ${fmt(d.stations_with_apparatus)} with apparatus` : ''}</dd>
           <dt>Units</dt><dd>${fmt(d.units)}${data.unit_types.length ? ' — ' + esc(data.unit_types.map((u) => `${u.n} ${u.label.toLowerCase()}`).join(', ')) : ''}</dd>
           <dt>911 and dispatch</dt><dd>${d.psap && d.psap.length ? `<ul class="fd-psaplist">${d.psap.map((x) => `<li>${esc(x.label)}: ${esc(x.value)}</li>`).join('')}</ul><span class="fd-muted">As the department told NERIS</span>` : '<span class="fd-muted">Not filled in on NERIS</span>'}</dd>
@@ -1121,7 +1123,7 @@ async function viewDept(id, month, hyear) {
       ${radioCard(data.radio)}
       </div>
     </div>
-    ${mapCard(data.map, data.stations, d, data.coverage)}
+    ${mapCard(data.map, data.stations, d, data.coverage, data.boundary)}
     <div class="fd-grid2">${d.census && d.census.length > 1 ? popCard(d.census, 'People in its district', 'Counted from each census\'s blocks inside today\'s NERIS jurisdiction.') : ''}${ffCard(d.ff_hist, 'Its firefighters')}</div>
     ${popHow(d, data.coverage)}
     <div class="fd-yearbar">${H ? `<label>Year <select id="dept-year" aria-label="Year to show">
@@ -1462,7 +1464,15 @@ function mapSvg(M, view) {
     <path class="m-scale" d="M20 ${H - 26}v6h${sl.toFixed(1)}v-6"/>${txt('m-nbl', [20, H - 30], miText, 'start')}
   </svg>`;
 }
-function mapCard(m, stations, d, cov) {
+// a sentence on why the department's NERIS boundary isn't used as drawn
+function boundaryText(b) {
+  if (!b) return '';
+  if (b.kind === 'corrected') return esc(b.note);
+  const ps = b.pieces || [];
+  return `Its NERIS drawing also has ${ps.length === 1 ? 'a piece' : ps.length + ' pieces'} far from its district (${ps.map((p) =>
+    `${fmt(p.km2)} km²${p.town ? ' in ' + esc(p.town) : ''}, ${fmt(p.km)} km away`).join('; ')}), left out here as a likely drawing error: it isn't on the map or in the population count.`;
+}
+function mapCard(m, stations, d, cov, bnd) {
   MAP = null;
   if (!m) return '';
   MAP = { m, stations, d, cov, view: m.view.slice(), roads: null };
@@ -1473,22 +1483,24 @@ function mapCard(m, stations, d, cov) {
   const hasTowns = m.towns.some((t) => covered.has(t.geoid) || (cov && cov.hq && cov.hq.geoid === t.geoid));
   const nbLinks = m.neighbors.filter((n) => n.rings.length).sort((a, b) => a.short.localeCompare(b.short));
   return `<section class="fd-card fd-map"><h2 class="fd-card-h">District map</h2>
-    <p class="fd-card-sub">${m.district ? 'The area the department drew as its jurisdiction in NERIS' : 'This department hasn\'t drawn its jurisdiction in NERIS, so the map is centred on its stations and headquarters'}, with neighboring districts (click one to open it), roads, railroads, town lines and named places in the district.</p>
-    <div class="fd-mapbox"><div class="fd-mapwrap" id="fd-mapwrap" tabindex="0" aria-label="District map. Plus and minus keys zoom, arrow keys move, 0 resets.">${mapSvg(MAP, MAP.view)}</div>
+    <p class="fd-card-sub">${m.district ? 'The area the department drew as its jurisdiction in NERIS' : bnd && bnd.kind === 'corrected' ? 'The district this department drew in NERIS isn\'t used (see the note below), so the map is centred on its stations and headquarters' : 'This department hasn\'t drawn its jurisdiction in NERIS, so the map is centred on its stations and headquarters'}, with neighboring districts (click one to open it), roads, railroads, town lines and named places in the district.</p>
+    ${bnd ? `<p class="fd-bnote">${boundaryText(bnd)}</p>` : ''}
+    <div class="fd-mapbox"><div class="fd-mapwrap" id="fd-mapwrap" tabindex="0" aria-label="District map. Plus and minus keys zoom, arrow keys move, 0 resets."><div class="fd-mapclip">${mapSvg(MAP, MAP.view)}</div></div>
       <div class="fd-mapctl" role="group" aria-label="Map zoom"><button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="reset" aria-label="Show the whole district">⤢</button></div></div>
     <div class="fd-maplegend">${m.district ? '<span><i style="background:var(--c2);opacity:.5"></i>This district</span>' : ''}<span><i style="border:1.5px solid var(--chart-muted)"></i>Neighboring districts</span>
       <span><i style="border-top:3px solid var(--road1);height:0;border-radius:0"></i>Main roads</span><span><i style="border-top:1.5px solid var(--road3);height:0;border-radius:0"></i>Streets</span><span><i style="border-top:2px dashed var(--rail);height:0;border-radius:0"></i>Railroads</span>
       ${hasTowns ? '<span><i style="border-top:1.5px dashed var(--muted);height:0;border-radius:0"></i>Town lines</span>' : ''}<span><i style="background:var(--fg)"></i>Stations</span>${m.water.length ? '<span><i style="background:var(--water)"></i>Water</span>' : ''}
       <span><a href="${osm}" target="_blank" rel="noopener noreferrer">Open this area in OpenStreetMap ↗</a></span></div>
-    <p class="fd-card-sub fd-maphint">Zoom with + and −, a double-click, Ctrl + scroll or a pinch; drag to move around. <span id="fd-roadmsg">Loading roads…</span></p>
+    <p class="fd-card-sub fd-maphint">Zoom with + and −, a double-click or double-tap, Ctrl + scroll, or a pinch (two fingers on a touchscreen); once zoomed in, drag to move around. <span id="fd-roadmsg">Loading roads…</span></p>
     ${nbLinks.length ? `<p class="fd-card-sub" style="margin-top:8px">Neighboring districts: ${nbLinks.map((n) => `<a href="#/dept/${esc(n.id)}">${esc(n.short)}</a>`).join(', ')}.</p>` : ''}
     <p class="fd-card-sub">Boundaries: NERIS (each department's own drawing), Census Bureau town lines, water areas, roads and railroads (TIGER). A district a department drew loosely, or overlapping its neighbor, shows that way here.</p>
   </section>`;
 }
 // zoom and pan: changes MAP.view and redraws; the view stays inside the area the server sent
 function wireMap() {
-  const M = MAP, wrap = $('#fd-mapwrap');
+  const M = MAP, wrap = $('#fd-mapwrap'), clip = wrap && wrap.querySelector('.fd-mapclip');
   if (!M || !wrap) return;
+  M.drawn = M.view.slice();
   const base = M.m.view, bw = base[2] - base[0], bh = base[3] - base[1];
   let queued = false;
   const redraw = () => {
@@ -1497,21 +1509,30 @@ function wireMap() {
     requestAnimationFrame(() => {
       queued = false;
       if (MAP !== M) return;
-      wrap.innerHTML = mapSvg(M, M.view);
-      wrap.querySelector('svg').style.touchAction = zoomOf() > 1.01 ? 'none' : 'pan-x pan-y';
+      clip.innerHTML = mapSvg(M, M.view);
+      M.drawn = M.view.slice();
     });
   };
+  // during a drag or pinch the drawing on screen is only moved and scaled (redrawing would remove the
+  // element under the finger, and Safari then stops sending the gesture); it's redrawn when it ends
+  const slide = () => {
+    const svg = clip.querySelector('svg'), d = M.drawn, v = M.view;
+    if (!svg || !d) return;
+    const s = (d[2] - d[0]) / (v[2] - v[0]);
+    const tx = (d[0] - v[0]) / (v[2] - v[0]) * svg.clientWidth, ty = (v[3] - d[3]) / (v[3] - v[1]) * svg.clientHeight;
+    svg.style.transform = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px) scale(${s.toFixed(4)})`;
+  };
   const zoomOf = () => bw / (M.view[2] - M.view[0]);
-  const setView = (cx, cy, z) => {   // centre (lon, lat) and zoom, kept inside the base view
+  const setView = (cx, cy, z, live) => {   // centre (lon, lat) and zoom, kept inside the base view; live: during a gesture
     z = Math.max(1, Math.min(MAP_ZOOM, z));
     const w = bw / z, h = bh / z;
     cx = Math.max(base[0] + w / 2, Math.min(base[2] - w / 2, cx));
     cy = Math.max(base[1] + h / 2, Math.min(base[3] - h / 2, cy));
     M.view = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
-    redraw();
+    if (live) slide(); else redraw();
   };
   const toLonLat = (clientX, clientY) => {   // a point on screen -> lon, lat in the current view
-    const r = wrap.querySelector('svg').getBoundingClientRect(), v = M.view;
+    const r = clip.getBoundingClientRect(), v = M.view;
     return [v[0] + (clientX - r.left) / r.width * (v[2] - v[0]), v[3] - (clientY - r.top) / r.height * (v[3] - v[1])];
   };
   const zoomAt = (lon, lat, f) => {   // zoom by f keeping (lon, lat) where it is on screen
@@ -1539,41 +1560,89 @@ function wireMap() {
       ArrowUp: () => setView(cx, cy + dy, zoomOf()), ArrowDown: () => setView(cx, cy - dy, zoomOf()) }[e.key];
     if (act && (zoomOf() > 1.01 || !e.key.startsWith('Arrow'))) { e.preventDefault(); act(); }
   });
-  // drag to pan (when zoomed in), two fingers to pinch
-  const ptrs = new Map();
-  let start = null, moved = false;
+  // gestures: a mouse drags (once zoomed in); on a touchscreen one finger scrolls the page until the map
+  // is zoomed in and then moves it, two fingers pinch, and a double-tap zooms in
+  let g = null, moved = false, lastTap = 0;
+  const begin = (pts) => { g = { view: M.view.slice(), pts, z: zoomOf() }; };
+  const move = (pts) => {   // pts: [[x, y], ...] in screen pixels, the same fingers as at begin
+    const r = clip.getBoundingClientRect(), v = g.view;
+    const sx = (v[2] - v[0]) / r.width, sy = (v[3] - v[1]) / r.height;
+    if (pts.length === 1) {
+      const [ax, ay] = g.pts[0];
+      if (!moved && Math.hypot(pts[0][0] - ax, pts[0][1] - ay) < 5) return false;
+      moved = true;
+      setView((v[0] + v[2]) / 2 - (pts[0][0] - ax) * sx, (v[1] + v[3]) / 2 + (pts[0][1] - ay) * sy, g.z, true);
+    } else {
+      const [a, b] = pts, [a0, b0] = g.pts;
+      const d0 = Math.hypot(a0[0] - b0[0], a0[1] - b0[1]), d1 = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (!d0) return false;
+      moved = true;
+      // the point between the fingers at the start follows the point between them now
+      const m0x = (a0[0] + b0[0]) / 2 - r.left, m0y = (a0[1] + b0[1]) / 2 - r.top;
+      const m1x = (a[0] + b[0]) / 2 - r.left, m1y = (a[1] + b[1]) / 2 - r.top;
+      const lon = v[0] + m0x * sx, lat = v[3] - m0y * sy;
+      const z = Math.max(1, Math.min(MAP_ZOOM, g.z * d1 / d0)), w = bw / z, h = bh / z;
+      setView(lon - (m1x / r.width - 0.5) * w, lat + (m1y / r.height - 0.5) * h, z, true);
+    }
+    return true;
+  };
+  const end = () => { if (g) { g = null; const svg = clip.querySelector('svg'); if (svg) svg.style.transform = ''; redraw(); } };
+  // mouse and pen
   wrap.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
-    start = { view: M.view.slice(), pts: new Map(ptrs), z: zoomOf() };
+    if (e.pointerType === 'touch' || e.button !== 0) return;
     moved = false;
+    if (zoomOf() > 1.01) begin([[e.clientX, e.clientY]]);
   });
   wrap.addEventListener('pointermove', (e) => {
-    if (!ptrs.has(e.pointerId) || !start) return;
-    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
-    const r = wrap.querySelector('svg').getBoundingClientRect(), v = start.view;
-    const sx = (v[2] - v[0]) / r.width, sy = (v[3] - v[1]) / r.height;
-    if (ptrs.size === 1 && start.pts.size === 1) {
-      if (zoomOf() <= 1.01) return;   // nothing to pan; let the page scroll
-      const [ax, ay] = start.pts.get(e.pointerId) || [e.clientX, e.clientY];
-      if (!moved && Math.hypot(e.clientX - ax, e.clientY - ay) < 4) return;
-      if (!moved) wrap.setPointerCapture(e.pointerId);
-      moved = true;
-      setView((v[0] + v[2]) / 2 - (e.clientX - ax) * sx, (v[1] + v[3]) / 2 + (e.clientY - ay) * sy, start.z);
-    } else if (ptrs.size === 2 && start.pts.size === 2) {
-      const [a, b] = [...ptrs.values()], [a0, b0] = [...start.pts.values()];
-      const d0 = Math.hypot(a0[0] - b0[0], a0[1] - b0[1]), d1 = Math.hypot(a[0] - b[0], a[1] - b[1]);
-      if (!d0) return;
-      moved = true;
-      const mx = (a0[0] + b0[0]) / 2 - r.left, my = (a0[1] + b0[1]) / 2 - r.top;
-      const lon = v[0] + mx * sx, lat = v[3] - my * sy, z = start.z * d1 / d0, k = start.z / z;
-      setView(lon + ((v[0] + v[2]) / 2 - lon) * k, lat + ((v[1] + v[3]) / 2 - lat) * k, z);
-    }
+    if (e.pointerType === 'touch' || !g) return;
+    if (move([[e.clientX, e.clientY]]) && !wrap.hasPointerCapture(e.pointerId)) wrap.setPointerCapture(e.pointerId);
   });
-  const up = (e) => { ptrs.delete(e.pointerId); start = ptrs.size ? { view: M.view.slice(), pts: new Map(ptrs), z: zoomOf() } : null; };
-  wrap.addEventListener('pointerup', up);
-  wrap.addEventListener('pointercancel', up);
-  wrap.addEventListener('click', (e) => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);   // a drag isn't a click on a neighbor
+  const pend = (e) => { if (e.pointerType !== 'touch') end(); };
+  wrap.addEventListener('pointerup', pend);
+  wrap.addEventListener('pointercancel', pend);
+  // touch
+  const touchPts = (e) => [...e.touches].slice(0, 2).map((t) => [t.clientX, t.clientY]);
+  wrap.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) {
+      moved = false;
+      const now = Date.now(), t = e.touches[0];
+      if (now - lastTap < 300) {   // double-tap: zoom in there
+        e.preventDefault();
+        lastTap = 0;
+        zoomAt(...toLonLat(t.clientX, t.clientY), 2);
+        return;
+      }
+      lastTap = now;
+      g = null;
+      if (zoomOf() > 1.01) begin(touchPts(e));
+    } else if (e.touches.length === 2) {
+      e.preventDefault();   // the map's pinch, not the page's
+      lastTap = 0;
+      if (g) { const svg = clip.querySelector('svg'); if (svg) svg.style.transform = ''; clip.innerHTML = mapSvg(M, M.view); M.drawn = M.view.slice(); }
+      begin(touchPts(e));
+    }
+  }, { passive: false });
+  wrap.addEventListener('touchmove', (e) => {
+    if (!g) return;   // not zoomed in: one finger scrolls the page
+    const pts = touchPts(e);
+    if (pts.length !== g.pts.length) return;
+    e.preventDefault();
+    move(pts);
+    lastTap = 0;
+  }, { passive: false });
+  wrap.addEventListener('touchend', (e) => {
+    if (!g) return;
+    if (e.touches.length === 0) end();
+    else { end(); if (zoomOf() > 1.01) begin(touchPts(e)); }   // one finger lifted from a pinch: keep moving with the other
+  });
+  wrap.addEventListener('touchcancel', end);
+  let lastKind = 'mouse';
+  wrap.addEventListener('pointerdown', (e) => { lastKind = e.pointerType; }, true);
+  // a drag isn't a click on a neighbor; on a touchscreen only a neighbor's name opens it (a tap on its
+  // area is too easily part of moving the map)
+  wrap.addEventListener('click', (e) => {
+    if (moved || (lastKind === 'touch' && e.target.closest('path'))) { e.preventDefault(); e.stopPropagation(); moved = false; }
+  }, true);
   // roads come separately: they're larger, and fetched from the Census Bureau the first time an area is shown
   const id = M.d.neris_id, msg = $('#fd-roadmsg');
   const p = roadsCache[id] || (roadsCache[id] = fetch(apiUrl(`roads/${id}.json`)).then((r) => r.ok ? r.json() : null)
@@ -1599,6 +1668,7 @@ function popHow(d, cov) {
       <li><b>Population in its district${c ? ` (${fmt(c.population)} people, ${fmt(c.housing_units)} housing units)` : ''}</b> is counted by this dashboard from the U.S. Census Bureau's 2020 Census, using the smallest areas the Census publishes counts for: <a href="https://www.census.gov/programs-surveys/geography/about/glossary.html" target="_blank" rel="noopener noreferrer">census blocks</a> (in a town, often a single city block; in the country, a few square miles). For each block the Census Bureau gives its total population, its housing units and an internal point, a spot inside the block. The counts come from <a href="https://tigerweb.geo.census.gov/" target="_blank" rel="noopener noreferrer">TIGERweb</a> (the 2020 block layer's POP100 and HU100 fields), and are fetched again at each nightly refresh.</li>
       <li><b>How a block is placed in the district:</b> a block counts in full when its internal point falls inside the jurisdiction boundary the department drew in NERIS (the orange area on the map), and doesn't count at all when it falls outside. The district's figure is the sum of those blocks. Blocks are small, so the few that straddle the boundary roughly even out. Where two departments' drawings overlap, a block in the overlap counts in both, so neighbors' figures can add up to more than the area's population.</li>
       ${years.length ? `<li><b>Earlier censuses (${years.join(' and ')}):</b> the same count, using that census's blocks inside <em>today's</em> NERIS boundary, so the chart shows how many people live in the area the district covers now, not what the district covered then. These are recounted every 90 days.</li>` : ''}
+      <li><b>Drawing errors:</b> a piece of a department's drawing more than 10 km from the rest of its district (some are hundreds of kilometres away) is left out as a mistake, and a few drawings known to be wrong are listed in the dashboard's <a href="https://github.com/zspalding12083/fire-dashboard/blob/main/firedash/corrections.json" target="_blank" rel="noopener noreferrer">corrections file</a> and not used.</li>
       <li><b>Limits:</b> the figure is only as good as the boundary the department drew. It counts where people live (the census counts people at home), not daytime or seasonal population. It's 2020's count, not an estimate for this year.</li>
     </ul>
     <p class="fd-card-sub">More detail, with diagrams and worked examples from real districts (blocks on the boundary, overlapping districts, checking a number yourself): <a href="https://github.com/zspalding12083/fire-dashboard/blob/main/docs/population.md" target="_blank" rel="noopener noreferrer">How the dashboard counts the people in a fire district ↗</a></p></section>`;
