@@ -173,6 +173,36 @@ def roads(bbox):
     return out
 
 
+def rails(bbox):
+    """Railroad lines crossing bbox from Census TIGER: list of [oid, name, [[lon, lat], ...]]."""
+    out, off = [], 0
+    while True:
+        j = _query(f"{ROADS}/9", {
+            "where": "1=1", "outFields": "OID,NAME", "geometry": ",".join(str(v) for v in bbox),
+            "geometryType": "esriGeometryEnvelope", "inSR": 4326, "spatialRel": "esriSpatialRelIntersects",
+            "returnGeometry": "true", "outSR": 4326, "maxAllowableOffset": 0.00003, "geometryPrecision": 5,
+            "orderByFields": "OID", "resultOffset": off, "resultRecordCount": 2000})
+        feats = j.get("features", [])
+        for f in feats:
+            for path in (f.get("geometry") or {}).get("paths", []):
+                if len(path) >= 2:
+                    out.append([f["attributes"]["OID"], f["attributes"].get("NAME"), path])
+        off += len(feats)
+        if not feats or not j.get("exceededTransferLimit"):
+            return out
+
+
+def map_tile(bbox):
+    """Everything the district map fetches for one tile: roads, railroads, and water areas of at least
+    2 hectares in full detail (about 3 m), as {"v": 2, "roads": ..., "rails": ..., "water": [[id, rings]]}."""
+    water = _polygons(HYDRO, {
+        "where": "AREAWATER >= 20000", "outFields": "OBJECTID", "maxAllowableOffset": 0.00003,
+        "geometry": ",".join(str(v) for v in bbox), "geometryType": "esriGeometryEnvelope", "inSR": 4326,
+        "spatialRel": "esriSpatialRelIntersects"}, page=1000)
+    return {"v": 2, "roads": roads(bbox), "rails": rails(bbox),
+            "water": [[a["OBJECTID"], r] for a, r in water if r]}
+
+
 GNIS_PLACES = "https://carto.nationalmap.gov/arcgis/rest/services/geonames/MapServer/3"
 
 

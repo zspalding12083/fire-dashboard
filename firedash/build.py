@@ -759,9 +759,10 @@ def _map_view(own, d, stations):
 
 
 def roads(db, neris_id):
-    """Roads for a department's district map, from Census TIGER (fetched and stored the first time an
-    area is shown): {"roads": [[class, name, [line, ...]], ...], "missing": tiles that couldn't be
-    fetched}. Lines are simplified for the map zoomed in MAP_ZOOM times."""
+    """Roads, railroads and detailed water for a department's district map, from Census TIGER (fetched
+    and stored the first time an area is shown): {"roads": [[class, name, [line, ...]], ...],
+    "rails": [line, ...], "water": [rings, ...], "missing": tiles that couldn't be fetched}. All of it
+    is simplified for the map zoomed in MAP_ZOOM times."""
     st = store.BY_FIPS.get(neris_id[2:4])
     if not st:
         return None
@@ -776,16 +777,35 @@ def roads(db, neris_id):
         return None
     _, box, k, tol = framed
     tiles, missing = store.road_tiles(db, box)
-    seen, groups = set(), {}
+    seen, groups, rails, water = set(), {}, [], []
+
+    def crosses(pts):
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        return not (max(xs) < box[0] or min(xs) > box[2] or max(ys) < box[1] or min(ys) > box[3])
+
+    def rnd(line):
+        return [[round(x, 5), round(y, 5)] for x, y in line]
     for tile in tiles:
-        for oid, cls, name, line in tile:
+        for oid, name, line in tile["rails"]:
+            if ("r", oid, line[0][0], line[0][1]) not in seen and crosses(line):
+                seen.add(("r", oid, line[0][0], line[0][1]))
+                rails += [rnd(s) for s in geo.simplify([line], tol / MAP_ZOOM, lines=True)]
+        for oid, rings in tile["water"]:   # one water area can cross several tiles: keep it once, cut to the map
+            if ("w", oid) in seen:
+                continue
+            seen.add(("w", oid))
+            cut = [rnd(r) for r in geo.simplify(geo.clip(rings, box), tol / MAP_ZOOM)]
+            if cut:
+                water.append(cut)
+        for oid, cls, name, line in tile["roads"]:
             xs, ys = [p[0] for p in line], [p[1] for p in line]
             if (oid, line[0][0], line[0][1]) in seen or max(xs) < box[0] or min(xs) > box[2] or max(ys) < box[1] or min(ys) > box[3]:
                 continue
             seen.add((oid, line[0][0], line[0][1]))
             for s in geo.simplify([line], tol / MAP_ZOOM, lines=True):
                 groups.setdefault((cls, name or ""), []).append([[round(x, 5), round(y, 5)] for x, y in s])
-    return {"roads": [[c, n, ls] for (c, n), ls in sorted(groups.items(), key=lambda g: -g[0][0])], "missing": missing}
+    return {"roads": [[c, n, ls] for (c, n), ls in sorted(groups.items(), key=lambda g: -g[0][0])],
+            "rails": rails, "water": water, "missing": missing}
 
 
 def _map(v, d, stations):

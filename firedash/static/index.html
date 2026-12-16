@@ -8,7 +8,7 @@
 :root{
   color-scheme:light;
   --bg:#f7f6f2;--panel:#fff;--fg:#1f1e1b;--muted:#666;--line:#e3e0d8;--link:#1b64be;
-  --primary:#257de0;--warn:#d08a1c;--chart-muted:#b9b5ab;--water:#b7d5ee;--road1:#9a958b;--road3:#c2bdb3;--bad:#b3261e;
+  --primary:#257de0;--warn:#d08a1c;--chart-muted:#b9b5ab;--water:#b7d5ee;--road1:#9a958b;--road3:#c2bdb3;--rail:#6f6a62;--bad:#b3261e;
   --c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--serif:Georgia,"Times New Roman",serif;
   --gap:16px;--radius:8px;
@@ -17,7 +17,7 @@
 @media (prefers-color-scheme:dark){:root{
   color-scheme:dark;
   --bg:#1b1a18;--panel:#24231f;--fg:#ece9e1;--muted:#a19d93;--line:#3a3833;--link:#84b9f3;
-  --primary:#338ced;--warn:#e0a548;--chart-muted:#5f5b53;--water:#22405a;--road1:#77726a;--road3:#4a4741;--bad:#f08a80;
+  --primary:#338ced;--warn:#e0a548;--chart-muted:#5f5b53;--water:#22405a;--road1:#77726a;--road3:#4a4741;--rail:#a8a298;--bad:#f08a80;
   --c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;
 }}
 *{box-sizing:border-box}
@@ -128,6 +128,8 @@ tr[tabindex]{cursor:pointer}
 .fd-map .zin .m-r1{stroke-width:4.5}
 .fd-map .zin .m-r2{stroke-width:3}
 .fd-map .zin .m-r3{stroke-width:1.8}
+.fd-map .m-rail{fill:none;stroke:var(--rail);stroke-width:1.3}
+.fd-map .m-railx{fill:none;stroke:var(--rail);stroke-width:5;stroke-dasharray:1.3 7}
 .fd-map .m-rl{fill:var(--muted);font-size:10px}
 .fd-map .m-town{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4;opacity:.7}
 .fd-map .m-nb{fill:var(--panel);fill-opacity:.35;stroke:var(--chart-muted);stroke-width:1.2}
@@ -1435,14 +1437,19 @@ function mapSvg(M, view) {
     }
   }
   roadPaths.sort((a, b) => b[0] - a[0]);   // local streets underneath, main roads on top
+  let railD = '';
+  for (const l of M.rails || []) {
+    if (l.some(([x, y]) => x >= vb[0] && x <= vb[2] && y >= vb[1] && y <= vb[3])) railD += 'M' + l.map(pt).join('L');
+  }
   const desc = m.district
     ? `Map of ${d.department}'s district as drawn in NERIS, with ${st.length} station${st.length === 1 ? '' : 's'} and ${nbs.length} neighboring district${nbs.length === 1 ? '' : 's'}.`
     : `Map around ${d.department}'s stations and headquarters; the department hasn't drawn its district in NERIS.`;
   return `<svg viewBox="0 0 ${W} ${H}" class="${z >= 2.5 ? 'zin' : ''}" role="img" aria-label="${esc(desc)}">
     ${nbs.map((n) => `<a href="#/dept/${esc(n.id)}" tabindex="-1"><title>${esc(n.short)}</title><path class="m-nb" fill-rule="evenodd" d="${path(n.rings)}"/></a>`).join('')}
     ${m.district ? `<path class="m-own" style="stroke:none" d="${path(m.district)}"/>` : ''}
-    ${m.water.map((w) => `<path class="m-water" d="${path(w)}"/>`).join('')}
+    ${(M.water || m.water).map((w) => `<path class="m-water" d="${path(w)}"/>`).join('')}
     <g class="m-roads">${roadPaths.map((r) => r[1]).join('')}</g>
+    ${railD ? `<path class="m-rail" d="${railD}"/><path class="m-railx" d="${railD}"/>` : ''}
     ${m.district ? `<path class="m-own" style="fill:none" d="${path(m.district)}"/>` : ''}
     ${towns.map((t) => `<path class="m-town" d="${path(t.rings)}"/>`).join('')}
     ${townLabels.join('')}
@@ -1464,16 +1471,16 @@ function mapCard(m, stations, d, cov) {
   const hasTowns = m.towns.some((t) => covered.has(t.geoid) || (cov && cov.hq && cov.hq.geoid === t.geoid));
   const nbLinks = m.neighbors.filter((n) => n.rings.length).sort((a, b) => a.short.localeCompare(b.short));
   return `<section class="fd-card fd-map"><h2 class="fd-card-h">District map</h2>
-    <p class="fd-card-sub">${m.district ? 'The area the department drew as its jurisdiction in NERIS' : 'This department hasn\'t drawn its jurisdiction in NERIS, so the map is centred on its stations and headquarters'}, with neighboring districts (click one to open it), roads, town lines and named places in the district.</p>
+    <p class="fd-card-sub">${m.district ? 'The area the department drew as its jurisdiction in NERIS' : 'This department hasn\'t drawn its jurisdiction in NERIS, so the map is centred on its stations and headquarters'}, with neighboring districts (click one to open it), roads, railroads, town lines and named places in the district.</p>
     <div class="fd-mapbox"><div class="fd-mapwrap" id="fd-mapwrap" tabindex="0" aria-label="District map. Plus and minus keys zoom, arrow keys move, 0 resets.">${mapSvg(MAP, MAP.view)}</div>
       <div class="fd-mapctl" role="group" aria-label="Map zoom"><button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="reset" aria-label="Show the whole district">⤢</button></div></div>
     <div class="fd-maplegend">${m.district ? '<span><i style="background:var(--c2);opacity:.5"></i>This district</span>' : ''}<span><i style="border:1.5px solid var(--chart-muted)"></i>Neighboring districts</span>
-      <span><i style="border-top:3px solid var(--road1);height:0;border-radius:0"></i>Main roads</span><span><i style="border-top:1.5px solid var(--road3);height:0;border-radius:0"></i>Streets</span>
+      <span><i style="border-top:3px solid var(--road1);height:0;border-radius:0"></i>Main roads</span><span><i style="border-top:1.5px solid var(--road3);height:0;border-radius:0"></i>Streets</span><span><i style="border-top:2px dashed var(--rail);height:0;border-radius:0"></i>Railroads</span>
       ${hasTowns ? '<span><i style="border-top:1.5px dashed var(--muted);height:0;border-radius:0"></i>Town lines</span>' : ''}<span><i style="background:var(--fg)"></i>Stations</span>${m.water.length ? '<span><i style="background:var(--water)"></i>Water</span>' : ''}
       <span><a href="${osm}" target="_blank" rel="noopener noreferrer">Open this area in OpenStreetMap ↗</a></span></div>
     <p class="fd-card-sub fd-maphint">Zoom with + and −, a double-click, Ctrl + scroll or a pinch; drag to move around. <span id="fd-roadmsg">Loading roads…</span></p>
     ${nbLinks.length ? `<p class="fd-card-sub" style="margin-top:8px">Neighboring districts: ${nbLinks.map((n) => `<a href="#/dept/${esc(n.id)}">${esc(n.short)}</a>`).join(', ')}.</p>` : ''}
-    <p class="fd-card-sub">Boundaries: NERIS (each department's own drawing), Census Bureau town lines, water areas and roads (TIGER). A district a department drew loosely, or overlapping its neighbor, shows that way here.</p>
+    <p class="fd-card-sub">Boundaries: NERIS (each department's own drawing), Census Bureau town lines, water areas, roads and railroads (TIGER). A district a department drew loosely, or overlapping its neighbor, shows that way here.</p>
   </section>`;
 }
 // zoom and pan: changes MAP.view and redraws; the view stays inside the area the server sent
@@ -1573,6 +1580,8 @@ function wireMap() {
     if (MAP !== M) return;
     if (!r || !r.roads) { if (msg) msg.textContent = 'Roads couldn\'t be loaded right now.'; return; }
     M.roads = r.roads;
+    M.rails = r.rails || null;
+    if (r.water) M.water = r.water;   // the same water areas, in full detail for zooming in
     if (msg) msg.textContent = r.missing ? 'Some roads couldn\'t be loaded right now.' : '';
     redraw();
   });

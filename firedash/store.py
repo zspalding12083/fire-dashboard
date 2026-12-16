@@ -209,7 +209,7 @@ CREATE TABLE IF NOT EXISTS shapes (
   kind TEXT, key TEXT, state TEXT, x0 REAL, y0 REAL, x1 REAL, y1 REAL, rings TEXT, PRIMARY KEY (kind, key)
 );
 CREATE INDEX IF NOT EXISTS shapes_box ON shapes(kind, x0, x1);
--- district maps' roads, fetched from Census TIGER the first time a map needs a tile (ROAD_TILE degrees square)
+-- district maps' roads, railroads and detailed water, fetched from Census TIGER the first time a map needs a tile (ROAD_TILE degrees square)
 CREATE TABLE IF NOT EXISTS road_tiles (
   tile TEXT PRIMARY KEY, fetched REAL, roads TEXT
 );
@@ -945,17 +945,23 @@ _road_locks = {}
 _road_locks_lock = threading.Lock()
 
 
-def road_tiles(db, box, fetch=sources.roads, workers=4):
-    """Roads in the tiles covering box (west, south, east, north), as (tiles, missing): tiles is a list
-    of road lists ([oid, class, name, line]); a tile not stored yet (or a year old) is fetched from
-    TIGER and stored, and one that can't be fetched is counted in missing."""
+def road_tiles(db, box, fetch=sources.map_tile, workers=4):
+    """The map tiles covering box (west, south, east, north), as (tiles, missing): tiles is a list of
+    sources.map_tile dicts; a tile not stored yet (or a year old, or from before water and railroads
+    were added) is fetched from TIGER and stored, and one that can't be fetched is counted in missing."""
+    def fresh(r):
+        if not r or time.time() - r[0] >= ROAD_MAX_AGE:
+            return None
+        t = json.loads(r[1])
+        return t if isinstance(t, dict) and t.get("v") == 2 else None
+
     keys = [(i, j) for i in range(math.floor(box[0] / ROAD_TILE), math.floor(box[2] / ROAD_TILE) + 1)
             for j in range(math.floor(box[1] / ROAD_TILE), math.floor(box[3] / ROAD_TILE) + 1)]
     have = {}
     for i, j in keys:
-        r = db.execute("SELECT fetched, roads FROM road_tiles WHERE tile=?", (f"{i},{j}",)).fetchone()
-        if r and time.time() - r[0] < ROAD_MAX_AGE:
-            have[(i, j)] = json.loads(r[1])
+        t = fresh(db.execute("SELECT fetched, roads FROM road_tiles WHERE tile=?", (f"{i},{j}",)).fetchone())
+        if t:
+            have[(i, j)] = t
 
     def get(key):
         i, j = key
@@ -964,9 +970,9 @@ def road_tiles(db, box, fetch=sources.roads, workers=4):
         with lock:   # two pages wanting the same tile fetch it once
             con = sqlite3.connect(path, timeout=60)
             try:
-                r = con.execute("SELECT fetched, roads FROM road_tiles WHERE tile=?", (f"{i},{j}",)).fetchone()
-                if r and time.time() - r[0] < ROAD_MAX_AGE:
-                    return key, json.loads(r[1])
+                t = fresh(con.execute("SELECT fetched, roads FROM road_tiles WHERE tile=?", (f"{i},{j}",)).fetchone())
+                if t:
+                    return key, t
                 t = ROAD_TILE
                 roads = fetch((i * t, j * t, (i + 1) * t, (j + 1) * t))
                 with con:
