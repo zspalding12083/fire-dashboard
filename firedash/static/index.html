@@ -1445,16 +1445,21 @@ function mapSvg(M, view) {
     for (const [x, y] of l) { if (x < lx0) lx0 = x; if (x > lx1) lx1 = x; if (y < ly0) ly0 = y; if (y > ly1) ly1 = y; }
     if (!(lx1 < vb[0] || lx0 > vb[2] || ly1 < vb[1] || ly0 > vb[3])) railD += 'M' + l.map(pt).join('L');
   }
+  // a district drawn across a river into the next county is trimmed at the county line (see build._map);
+  // the county line, inside the district, becomes its edge
+  const ownClip = m.district && m.clip && (m.counties || {})[m.clip] ? ` clip-path="url(#mc-${m.clip})"` : '';
   const desc = m.district
     ? `Map of ${d.department}'s district as drawn in NERIS, with ${st.length} station${st.length === 1 ? '' : 's'} and ${nbs.length} neighboring district${nbs.length === 1 ? '' : 's'}.`
     : `Map around ${d.department}'s stations and headquarters; the department hasn't drawn its district in NERIS.`;
   return `<svg viewBox="0 0 ${W} ${H}" class="${z >= 2.5 ? 'zin' : ''}" role="img" aria-label="${esc(desc)}">
-    ${nbs.map((n) => `<a href="#/dept/${esc(n.id)}" tabindex="-1"><title>${esc(n.short)}</title><path class="m-nb" fill-rule="evenodd" d="${path(n.rings)}"/></a>`).join('')}
-    ${m.district ? `<path class="m-own" style="stroke:none" d="${path(m.district)}"/>` : ''}
+    <defs>${Object.entries(m.counties || {}).map(([f, r]) => `<clipPath id="mc-${f}"><path d="${path(r)}"/></clipPath>`).join('')}${ownClip ? `<clipPath id="md"><path fill-rule="evenodd" d="${path(m.district)}"/></clipPath>` : ''}</defs>
+    ${nbs.map((n) => `<a href="#/dept/${esc(n.id)}" tabindex="-1"><title>${esc(n.short)}</title><path class="m-nb" fill-rule="evenodd" d="${path(n.rings)}"${n.clip && (m.counties || {})[n.clip] ? ` clip-path="url(#mc-${n.clip})"` : ''}/></a>`).join('')}
+    ${m.district ? `<path class="m-own" style="stroke:none" d="${path(m.district)}"${ownClip}/>` : ''}
     ${(M.water || m.water).map((w) => `<path class="m-water" d="${path(w)}"/>`).join('')}
     <g class="m-roads">${roadPaths.map((r) => r[1]).join('')}</g>
     ${railD ? `<path class="m-rail" d="${railD}"/><path class="m-railx" d="${railD}"/>` : ''}
-    ${m.district ? `<path class="m-own" style="fill:none" d="${path(m.district)}"/>` : ''}
+    ${m.district ? `<path class="m-own" style="fill:none" d="${path(m.district)}"${ownClip}/>` : ''}
+    ${ownClip ? `<path class="m-own" style="fill:none" clip-path="url(#md)" d="${path(m.counties[m.clip])}"/>` : ''}
     ${towns.map((t) => `<path class="m-town" d="${path(t.rings)}"/>`).join('')}
     ${townLabels.join('')}
     ${nbs.map((n) => n.at && !n.hide ? `<a href="#/dept/${esc(n.id)}" tabindex="-1">${txt('m-nbl', n.at, n.short)}</a>` : '').join('')}
@@ -1493,7 +1498,7 @@ function mapCard(m, stations, d, cov, bnd) {
       <span><a href="${osm}" target="_blank" rel="noopener noreferrer">Open this area in OpenStreetMap ↗</a></span></div>
     <p class="fd-card-sub fd-maphint">Zoom with + and −, a double-click or double-tap, Ctrl + scroll, or a pinch (two fingers on a touchscreen); once zoomed in, drag to move around. <span id="fd-roadmsg">Loading roads…</span></p>
     ${nbLinks.length ? `<p class="fd-card-sub" style="margin-top:8px">Neighboring districts: ${nbLinks.map((n) => `<a href="#/dept/${esc(n.id)}">${esc(n.short)}</a>`).join(', ')}.</p>` : ''}
-    <p class="fd-card-sub">Boundaries: NERIS (each department's own drawing), Census Bureau town lines, water areas, roads and railroads (TIGER). A district a department drew loosely, or overlapping its neighbor, shows that way here.</p>
+    <p class="fd-card-sub">Boundaries: NERIS (each department's own drawing), Census Bureau town and county lines, water areas, roads and railroads (TIGER). A district drawn across a river into the next county is cut at the county line in mid-river; otherwise a district a department drew loosely, or overlapping its neighbor, shows that way here.</p>
   </section>`;
 }
 // zoom and pan: changes MAP.view and redraws; the view stays inside the area the server sent

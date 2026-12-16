@@ -733,6 +733,7 @@ MAP_ASPECT = 1.5      # the map is drawn 3:2 wide; the view is widened or height
 MAP_DETAIL = 900      # outlines are simplified to about one map pixel at this width
 
 
+COUNTY_TRIM = 0.95   # see _map: share of a district's land in its own county for it to be trimmed at the county line
 MAP_ZOOM = 6          # the map zooms in up to this many times; roads are sent with detail for it
 
 
@@ -840,6 +841,25 @@ def _map(v, d, stations):
         rings = fit(r["rings"])
         if rings:
             neighbors.append({"id": r["key"], "short": names.get(r["key"]) or r["key"], "rings": rings})
+    # A district drawn across a river into the next county (many drawings take in the whole river) is
+    # trimmed at the county line, which runs down the middle: when at least COUNTY_TRIM of its land is in
+    # its own county (the county is in its NERIS ID). One that really crosses a county line is left as drawn.
+    ids = [d["neris_id"]] + [n["id"] for n in neighbors]
+    home = {i: i[2:7] for i in ids}
+    trim = set()
+    if _has(v, "dept_muni"):
+        q = ",".join("?" * len(ids))
+        for r in v.q(f"""SELECT neris_id, sum(share) s FROM dept_muni WHERE neris_id IN ({q})
+                         AND substr(muni, 1, 5) = substr(neris_id, 3, 5) GROUP BY neris_id""", *ids):
+            if r["s"] >= COUNTY_TRIM:
+                trim.add(r["neris_id"])
+    counties = {}
+    for f in {home[i] for i in trim}:
+        c = v.q("SELECT rings FROM shapes WHERE kind='county' AND key=?", f)
+        if c:
+            counties[f] = fit(c[0]["rings"])
+    for n in neighbors:
+        n["clip"] = home[n["id"]] if n["id"] in trim and home[n["id"]] in counties else None
     towns = []
     labels = {r["geoid"]: r["label"] for r in v.q("SELECT geoid, label FROM municipalities")}
     for r in near("muni"):
@@ -849,7 +869,9 @@ def _map(v, d, stations):
     water = [w for w in (fit(r["rings"], tol * 2, 4) for r in near("water")) if w]   # coarser; specks left out
     places = v.q("""SELECT p.name, p.lon, p.lat FROM place_dept x JOIN places p ON p.gaz_id = x.gaz_id
                     WHERE x.neris_id=? ORDER BY p.name""", d["neris_id"]) if _has(v, "place_dept") else []
+    own_clip = home[d["neris_id"]] if d["neris_id"] in trim and home[d["neris_id"]] in counties else None
     return {"view": [round(x, 5) for x in view], "district": fit(own[0]["rings"]) if own else None,
+            "clip": own_clip, "counties": counties,
             "neighbors": neighbors, "towns": towns, "water": water,
             "places": [p for p in places if p["lon"] is not None and p["lat"] is not None]}
 

@@ -127,6 +127,16 @@ def _polygons(layer_url, params, page=2000):
             return out
 
 
+COUNTY_SHAPES = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1"
+
+
+def counties(state_fips):
+    """A state's county outlines, water included (so a river county line runs down the middle):
+    list of (GEOID, rings), simplified to about 10 m."""
+    return [(a["GEOID"], r) for a, r in _polygons(COUNTY_SHAPES, {
+        "where": f"STATE='{state_fips}'", "outFields": "GEOID", "maxAllowableOffset": 0.0001}, page=200) if r]
+
+
 def jurisdictions(prefix):
     """Departments' own jurisdiction boundaries from NERIS: list of (neris_id, rings), simplified to about 20 m."""
     return [(a["neris_id"], r) for a, r in _polygons(NERIS_DEPTS + "/2", {

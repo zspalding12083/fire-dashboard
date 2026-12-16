@@ -462,6 +462,13 @@ def fetch_small(state, log, hist_due=False):
     except Exception as e:   # noqa: BLE001 - an extra: the previous counts are kept
         log(f"  census counts skipped: {e}")
         out["county_census"] = None
+    try:   # an extra: the map trims districts that spill over a county line on a river
+        log(f"{state}: fetching county outlines ...")
+        out["county_shapes"] = sources.counties(STATES[state][0])
+        log(f"  {len(out['county_shapes'])} rows")
+    except Exception as e:   # noqa: BLE001 - the previous outlines are kept
+        log(f"  county outlines skipped: {e}")
+        out["county_shapes"] = None
     keep, anchors = {}, {}
     for d in out["departments"]:
         if d.get("_lon") is not None:
@@ -737,6 +744,10 @@ def write_state(db, state, raw):
             db.execute("DELETE FROM shapes WHERE kind='muni' AND state=?", (state,))
             db.executemany("INSERT OR REPLACE INTO shapes VALUES (?,?,?,?,?,?,?,?)",
                            shape_rows("muni", [(a["GEOID"], r) for a, r in munis], state))
+        if raw.get("county_shapes"):
+            db.execute("DELETE FROM shapes WHERE kind='county' AND state=?", (state,))
+            db.executemany("INSERT OR REPLACE INTO shapes VALUES (?,?,?,?,?,?,?,?)",
+                           shape_rows("county", raw["county_shapes"], state))
         if raw.get("boundary_notes") is not None:
             db.execute("DELETE FROM boundary_notes WHERE state=?", (state,))
             db.executemany("INSERT OR REPLACE INTO boundary_notes VALUES (?,?,?,?,?)",
