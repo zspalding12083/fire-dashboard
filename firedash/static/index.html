@@ -1310,7 +1310,7 @@ function ffCard(rows, what) {
     ${legendCats(FF_KEYS.map((k) => k[1]), FF_KEYS.map((k) => k[1]), (c) => FF_KEYS.find((k) => k[1] === c)[2])}
     <div class="fd-ffbars" role="list">${rows.slice(-24).map((r) => `<div role="listitem" title="${monthName(r.month)}: ${FF_KEYS.map(([k, l]) => `${l} ${fmt(r[k] || 0)}`).join(', ')}">
       <span class="fd-popval">${fmt(tot(r))}</span><span class="fd-ffstack" style="height:${Math.max(2, Math.round(120 * tot(r) / max))}px">${FF_KEYS.map(([k, , c]) => r[k] ? `<i style="flex:${r[k]};background:${c}"></i>` : '').join('')}</span>
-      <span class="fd-popyr">${monthName(r.month, 'short')} ${r.month.slice(2, 4)}</span></div>`).join('')}</div></section>`;
+      <span class="fd-popyr">${monthName(r.month, 'short')} ${r.month.slice(0, 4)}</span></div>`).join('')}</div></section>`;
 }
 function radioCard(r) {
   if (!r) return '';
