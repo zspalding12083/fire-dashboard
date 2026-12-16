@@ -52,9 +52,11 @@ class App:
                     return self._cache[key]
             fn = {"state": build.state, "county": build.county, "dept": build.department,
                   "town": build.town, "muni": build.muni, "search": build.search,
-                  "hist": build.history_year}[view]
+                  "hist": build.history_year, "roads": build.roads}[view]
             result = fn(db, *args)
             body = None if result is None else json.dumps(result, separators=(",", ":")).encode()
+            if view == "roads" and result and result.get("missing"):
+                return body   # some roads couldn't be fetched: try again next time
             with self._lock:
                 self._cache[key] = body
                 while len(self._cache) > 300:
@@ -161,6 +163,8 @@ def make_handler(app, key=None):
                     body = app.data("town", m.group(1), name) if name else None
                 elif m := re.fullmatch(r"/api/county/(\d{5})\.json", path):
                     body = app.data("county", m.group(1))
+                elif m := re.fullmatch(r"/api/roads/(FD\d{8})\.json", path):
+                    body = app.data("roads", m.group(1))
                 elif m := re.fullmatch(r"/api/dept/(FD\d{8})\.json", path):
                     month = (qs.get("month") or [None])[0]
                     body = app.data("dept", m.group(1), month if month and re.fullmatch(r"\d{4}-\d{2}", month) else None)

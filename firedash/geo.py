@@ -286,13 +286,13 @@ def clip(rings, box):
     return out
 
 
-def simplify(rings, tol):
+def simplify(rings, tol, lines=False):
     """Rings with points closer than `tol` degrees to the line through their neighbours dropped
     (Ramer-Douglas-Peucker, longitude scaled by the cosine of the latitude); rings that shrink below a
-    triangle are left out."""
+    triangle are left out. With lines=True they are open lines (roads), kept down to two points."""
     out = []
     for r in rings:
-        if len(r) < 4:
+        if len(r) < (2 if lines else 4):
             continue
         k = math.cos(math.radians(r[0][1]))
         pts = [(p[0] * k, p[1]) for p in r]
@@ -314,6 +314,6 @@ def simplify(rings, tol):
                 keep[far] = True
                 stack += [(a, far), (far, b)]
         s = [r[i] for i in range(len(r)) if keep[i]]
-        if len(s) >= 4 or (len(s) == 3 and s[0] != s[-1]):
+        if lines or len(s) >= 4 or (len(s) == 3 and s[0] != s[-1]):
             out.append(s)
     return out

@@ -733,17 +733,16 @@ MAP_ASPECT = 1.5      # the map is drawn 3:2 wide; the view is widened or height
 MAP_DETAIL = 900      # outlines are simplified to about one map pixel at this width
 
 
-def _map(v, d, stations):
-    """What the department page's district map draws: the department's own NERIS jurisdiction, the
-    neighbouring jurisdictions, town lines, larger water areas and named places, cut to the area shown
-    and simplified to the map's scale. None before the first refresh that stores outlines."""
-    if not _has(v, "shapes") or not v.q("SELECT 1 FROM shapes LIMIT 1"):
-        return None
-    own = v.q("SELECT rings, x0, y0, x1, y1 FROM shapes WHERE kind='dept' AND key=?", d["neris_id"])
+MAP_ZOOM = 6          # the map zooms in up to this many times; roads are sent with detail for it
+
+
+def _map_view(own, d, stations):
+    """(view, box, k, tol) for a district map: the area shown (west, south, east, north), the area cut
+    to (a little larger), the cosine of its latitude, and the simplifying tolerance in degrees."""
     if own:
         x0, y0, x1, y1 = own[0]["x0"], own[0]["y0"], own[0]["x1"], own[0]["y1"]
     else:   # no boundary drawn: frame the stations and the headquarters
-        pts = [(s["lon"], s["lat"]) for s in stations if s["lon"] is not None and s["lat"] is not None and not s["placeholder"]]
+        pts = [(s["lon"], s["lat"]) for s in stations if s["lon"] is not None and s["lat"] is not None and not s.get("placeholder")]
         if d["lon"] is not None and d["lat"] is not None:
             pts.append((d["lon"], d["lat"]))
         if not pts:
@@ -756,7 +755,50 @@ def _map(v, d, stations):
     view = [cx - h * MAP_ASPECT / k / 2, cy - h / 2, cx + h * MAP_ASPECT / k / 2, cy + h / 2]
     m = h * 0.1   # cut a little outside the view so cut edges stay out of sight
     box = (view[0] - m / k, view[1] - m, view[2] + m / k, view[3] + m)
-    tol = h * MAP_ASPECT / MAP_DETAIL
+    return view, box, k, h * MAP_ASPECT / MAP_DETAIL
+
+
+def roads(db, neris_id):
+    """Roads for a department's district map, from Census TIGER (fetched and stored the first time an
+    area is shown): {"roads": [[class, name, [line, ...]], ...], "missing": tiles that couldn't be
+    fetched}. Lines are simplified for the map zoomed in MAP_ZOOM times."""
+    st = store.BY_FIPS.get(neris_id[2:4])
+    if not st:
+        return None
+    v = View(db, st)
+    d = v.q("SELECT * FROM departments WHERE neris_id=?", neris_id)
+    if not d or not _has(v, "shapes"):
+        return None
+    own = v.q("SELECT x0, y0, x1, y1 FROM shapes WHERE kind='dept' AND key=?", neris_id)
+    stations = v.q("SELECT lon, lat FROM stations WHERE department_neris_id=?", neris_id)
+    framed = _map_view(own, d[0], stations)
+    if not framed:
+        return None
+    _, box, k, tol = framed
+    tiles, missing = store.road_tiles(db, box)
+    seen, groups = set(), {}
+    for tile in tiles:
+        for oid, cls, name, line in tile:
+            xs, ys = [p[0] for p in line], [p[1] for p in line]
+            if (oid, line[0][0], line[0][1]) in seen or max(xs) < box[0] or min(xs) > box[2] or max(ys) < box[1] or min(ys) > box[3]:
+                continue
+            seen.add((oid, line[0][0], line[0][1]))
+            for s in geo.simplify([line], tol / MAP_ZOOM, lines=True):
+                groups.setdefault((cls, name or ""), []).append([[round(x, 5), round(y, 5)] for x, y in s])
+    return {"roads": [[c, n, ls] for (c, n), ls in sorted(groups.items(), key=lambda g: -g[0][0])], "missing": missing}
+
+
+def _map(v, d, stations):
+    """What the department page's district map draws: the department's own NERIS jurisdiction, the
+    neighbouring jurisdictions, town lines, larger water areas and named places, cut to the area shown
+    and simplified to the map's scale. None before the first refresh that stores outlines."""
+    if not _has(v, "shapes") or not v.q("SELECT 1 FROM shapes LIMIT 1"):
+        return None
+    own = v.q("SELECT rings, x0, y0, x1, y1 FROM shapes WHERE kind='dept' AND key=?", d["neris_id"])
+    framed = _map_view(own, d, stations)
+    if not framed:
+        return None
+    view, box, k, tol = framed
 
     def near(kind, extra=""):
         return v.q(f"""SELECT key, rings FROM shapes WHERE kind=? AND x0 <= ? AND x1 >= ? AND y0 <= ? AND y1 >= ? {extra}""",

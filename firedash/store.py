@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -208,6 +209,10 @@ CREATE TABLE IF NOT EXISTS shapes (
   kind TEXT, key TEXT, state TEXT, x0 REAL, y0 REAL, x1 REAL, y1 REAL, rings TEXT, PRIMARY KEY (kind, key)
 );
 CREATE INDEX IF NOT EXISTS shapes_box ON shapes(kind, x0, x1);
+-- district maps' roads, fetched from Census TIGER the first time a map needs a tile (ROAD_TILE degrees square)
+CREATE TABLE IF NOT EXISTS road_tiles (
+  tile TEXT PRIMARY KEY, fetched REAL, roads TEXT
+);
 CREATE TABLE IF NOT EXISTS nfirs_codes (
   field TEXT, code TEXT, descr TEXT, PRIMARY KEY (field, code)
 );
@@ -423,12 +428,18 @@ def fetch_small(state, log, hist_due=False):
     jobs = [("departments", lambda: sources.departments(p)), ("stations", lambda: sources.stations(p)),
             ("units", lambda: sources.units(p)),
             ("municipalities", lambda: sources.municipalities(STATES[state][0]))]
-    if state == "NY":
-        jobs.append(("nys_directory", sources.nys_directory))
     for name, fn in jobs:
         log(f"{state}: fetching {name} ...")
         out[name] = fn()
         log(f"  {len(out[name])} rows")
+    if state == "NY":
+        try:
+            log(f"{state}: fetching nys_directory ...")
+            out["nys_directory"] = sources.nys_directory()
+            log(f"  {len(out['nys_directory'])} rows")
+        except Exception as e:   # noqa: BLE001 - an extra: the previous directory is kept
+            log(f"  nys_directory skipped, keeping the previous one: {e}")
+            out["nys_directory"] = None
     try:
         log(f"{state}: fetching named places ...")
         out["places"] = sources.places(state)
@@ -621,11 +632,15 @@ def stage_incidents(db, state, tz_of, default_tz, log):
     return n
 
 
-def _nys_fdids(raw):
-    """NYS directory rows -> (rows for the table, function giving a NERIS department its FDID)."""
+def _nys_fdids(raw, db=None):
+    """NYS directory rows -> (rows for the table, function giving a NERIS department its FDID).
+    raw None (the download failed) uses the directory already in db."""
     by_name = {_county_key(v): "36" + k for k, v in COUNTIES["36"].items()}
-    nys = [(r["Fire Department Code"], r["Fire Department Name"], r.get("City"),
-            by_name.get(_county_key(r.get("County Name")))) for r in raw]
+    if raw is None:
+        nys = [tuple(r) for r in db.execute("SELECT fdid, name, city, county FROM nys_directory")]
+    else:
+        nys = [(r["Fire Department Code"], r["Fire Department Name"], r.get("City"),
+                by_name.get(_county_key(r.get("County Name")))) for r in raw]
     by_county = {(c, name_key(nm)): code for code, nm, _, c in nys}
     statewide = {}
     for code, nm, _, c in nys:
@@ -642,7 +657,7 @@ def _nys_fdids(raw):
 def write_state(db, state, raw):
     lo, hi = id_range(state)
     tbl = inc_table(state)
-    nys, fdid = _nys_fdids(raw["nys_directory"]) if state == "NY" else ([], lambda d: None)
+    nys, fdid = _nys_fdids(raw.get("nys_directory"), db) if state == "NY" else ([], lambda d: None)
     munis = raw.get("municipalities") or []
     where = geo.Locator([(a["GEOID"], rings) for a, rings in munis])
     with db:
@@ -663,7 +678,7 @@ def write_state(db, state, raw):
         db.execute("DELETE FROM stations WHERE department_neris_id >= ? AND department_neris_id < ?", (lo, hi))
         db.execute("DELETE FROM units WHERE department_neris_id >= ? AND department_neris_id < ?", (lo, hi))
         db.execute("DELETE FROM dept_month WHERE neris_id_dept >= ? AND neris_id_dept < ?", (lo, hi))
-        if state == "NY":
+        if state == "NY" and raw.get("nys_directory") is not None:
             db.execute("DELETE FROM nys_directory")
             db.executemany("INSERT OR REPLACE INTO nys_directory VALUES (?,?,?,?)", nys)
         db.executemany("""INSERT OR REPLACE INTO departments (neris_id, state, county, name, department_type,
@@ -921,3 +936,53 @@ def load_queued(db, nfirs_dir=None, log=print):
         refresh_fcc(db, loaded(db, ("ok",)), log, fcc_dir=fcc_dir_of(nfirs_dir))
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         done.append(st)
+
+
+# ---------- roads for the district maps ----------
+ROAD_TILE = 0.2              # degrees; a district map needs about 2-9 tiles
+ROAD_MAX_AGE = 365 * 86400   # TIGER roads change once a year
+_road_locks = {}
+_road_locks_lock = threading.Lock()
+
+
+def road_tiles(db, box, fetch=sources.roads, workers=4):
+    """Roads in the tiles covering box (west, south, east, north), as (tiles, missing): tiles is a list
+    of road lists ([oid, class, name, line]); a tile not stored yet (or a year old) is fetched from
+    TIGER and stored, and one that can't be fetched is counted in missing."""
+    keys = [(i, j) for i in range(math.floor(box[0] / ROAD_TILE), math.floor(box[2] / ROAD_TILE) + 1)
+            for j in range(math.floor(box[1] / ROAD_TILE), math.floor(box[3] / ROAD_TILE) + 1)]
+    have = {}
+    for i, j in keys:
+        r = db.execute("SELECT fetched, roads FROM road_tiles WHERE tile=?", (f"{i},{j}",)).fetchone()
+        if r and time.time() - r[0] < ROAD_MAX_AGE:
+            have[(i, j)] = json.loads(r[1])
+
+    def get(key):
+        i, j = key
+        with _road_locks_lock:
+            lock = _road_locks.setdefault(key, threading.Lock())
+        with lock:   # two pages wanting the same tile fetch it once
+            con = sqlite3.connect(path, timeout=60)
+            try:
+                r = con.execute("SELECT fetched, roads FROM road_tiles WHERE tile=?", (f"{i},{j}",)).fetchone()
+                if r and time.time() - r[0] < ROAD_MAX_AGE:
+                    return key, json.loads(r[1])
+                t = ROAD_TILE
+                roads = fetch((i * t, j * t, (i + 1) * t, (j + 1) * t))
+                with con:
+                    con.execute("INSERT OR REPLACE INTO road_tiles VALUES (?,?,?)",
+                                (f"{i},{j}", time.time(), json.dumps(roads, separators=(",", ":"))))
+                return key, roads
+            except Exception:   # noqa: BLE001 - the map is drawn without this tile's roads
+                return key, None
+            finally:
+                con.close()
+
+    todo = [k for k in keys if k not in have]
+    path = db.execute("PRAGMA database_list").fetchone()[2]   # each fetching thread opens its own connection
+    if todo:
+        with ThreadPoolExecutor(min(workers, len(todo))) as ex:
+            for key, roads in ex.map(get, todo):
+                if roads is not None:
+                    have[key] = roads
+    return [have[k] for k in keys if k in have], len(keys) - len(have)

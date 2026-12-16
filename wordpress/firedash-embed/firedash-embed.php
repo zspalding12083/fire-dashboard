@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Fire Department Dashboard (firedash)
  * Description:       Shows a firedash dashboard that runs on your own server inside a password-protected page. Add the shortcode [firedash] to a page, then make the page password protected.
- * Version:           1.1.0
+ * Version:           1.2.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * License:           MIT
@@ -243,7 +243,7 @@ function firedash_rest_api( WP_REST_Request $req ) {
 		firedash_send( 403, 'application/json', '{"error":"password required"}' );
 	}
 	$path = (string) $req['path'];
-	$ok   = preg_match( '#^(states\.json|state/[A-Z]{2}\.json|search/[A-Z]{2}\.json|county/\d{5}\.json|muni/\d{10}\.json|town/[A-Z]{2}\.json|dept/FD\d{8}\.json|history/(state|county|muni|town|dept)/([A-Z]{2}|\d{5}|\d{10}|FD\d{8})\.json)$#', $path );
+	$ok   = preg_match( '#^(states\.json|state/[A-Z]{2}\.json|search/[A-Z]{2}\.json|county/\d{5}\.json|muni/\d{10}\.json|town/[A-Z]{2}\.json|dept/FD\d{8}\.json|roads/FD\d{8}\.json|history/(state|county|muni|town|dept)/([A-Z]{2}|\d{5}|\d{10}|FD\d{8})\.json)$#', $path );
 	if ( ! $ok ) {
 		firedash_send( 404, 'application/json', '{"error":"not found"}' );
 	}

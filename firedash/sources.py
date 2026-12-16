@@ -15,7 +15,8 @@ NERIS_DEPTS = ("https://services5.arcgis.com/lPbcyJOcoLyZmvo6/arcgis/rest/servic
                "NERIS%20Public%20Fire%20Departments/FeatureServer")
 NERIS_INCIDENTS = ("https://lPbcyJOcoLyZmvo6.svcs5.arcgis.com/lPbcyJOcoLyZmvo6/arcgis/rest/services/"
                    "NERIS%20Public%20Incident%20Basics/FeatureServer/0")
-NYS_DIRECTORY = "https://data.ny.gov/api/views/qfsu-zcpv/rows.csv?accessType=DOWNLOAD"
+# data.ny.gov retired /api/views/<id>/rows.csv (410 Gone, Dec 2026); the v3 export has the same columns
+NYS_DIRECTORY = "https://data.ny.gov/api/v3/views/qfsu-zcpv/export.csv"
 
 UA = "firedash/0.1 (+home dashboard)"
 PAGE = 1000   # the services cap pages at maxRecordCount (1,000 on the incident layer)
@@ -138,6 +139,38 @@ def water(bbox, min_m2=20000):
         "where": f"AREAWATER >= {int(min_m2)}", "outFields": "OBJECTID", "maxAllowableOffset": 0.0002,
         "geometry": ",".join(str(v) for v in bbox), "geometryType": "esriGeometryEnvelope", "inSR": 4326,
         "spatialRel": "esriSpatialRelIntersects"}, page=1000) if r]
+
+
+ROADS = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer"
+# (layer, road classes kept, class number on the map): 1 interstates and expressways, 2 US, state and
+# county routes and main streets, 3 local streets, ramps and service drives. Private drives, parking
+# lots, trails and 4WD tracks are left out.
+ROAD_LAYERS = ((2, ("S1100",), 1), (6, ("S1200",), 2), (8, ("S1400", "S1630", "S1640"), 3))
+
+
+def roads(bbox):
+    """Road centre lines crossing bbox (west, south, east, north) from Census TIGER:
+    list of [oid, class, name, [[lon, lat], ...]], one per line part, simplified to about 3 m."""
+    out = []
+    for layer, codes, cls in ROAD_LAYERS:
+        off = 0
+        while True:
+            j = _query(f"{ROADS}/{layer}", {
+                "where": "MTFCC IN (" + ",".join(f"'{c}'" for c in codes) + ")", "outFields": "OID,NAME",
+                "geometry": ",".join(str(v) for v in bbox), "geometryType": "esriGeometryEnvelope", "inSR": 4326,
+                "spatialRel": "esriSpatialRelIntersects", "returnGeometry": "true", "outSR": 4326,
+                "maxAllowableOffset": 0.00003, "geometryPrecision": 5, "orderByFields": "OID",
+                "resultOffset": off, "resultRecordCount": 5000})
+            feats = j.get("features", [])
+            for f in feats:
+                a = f["attributes"]
+                for path in (f.get("geometry") or {}).get("paths", []):
+                    if len(path) >= 2:
+                        out.append([a["OID"], cls, a.get("NAME"), path])
+            off += len(feats)
+            if not feats or not j.get("exceededTransferLimit"):
+                break
+    return out
 
 
 GNIS_PLACES = "https://carto.nationalmap.gov/arcgis/rest/services/geonames/MapServer/3"
