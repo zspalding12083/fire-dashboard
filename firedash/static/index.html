@@ -1438,8 +1438,10 @@ function mapSvg(M, view) {
   }
   roadPaths.sort((a, b) => b[0] - a[0]);   // local streets underneath, main roads on top
   let railD = '';
-  for (const l of M.rails || []) {
-    if (l.some(([x, y]) => x >= vb[0] && x <= vb[2] && y >= vb[1] && y <= vb[3])) railD += 'M' + l.map(pt).join('L');
+  for (const l of M.rails || []) {   // by extent, not points: a long straight stretch has its two points off screen
+    let lx0 = 180, lx1 = -180, ly0 = 90, ly1 = -90;
+    for (const [x, y] of l) { if (x < lx0) lx0 = x; if (x > lx1) lx1 = x; if (y < ly0) ly0 = y; if (y > ly1) ly1 = y; }
+    if (!(lx1 < vb[0] || lx0 > vb[2] || ly1 < vb[1] || ly0 > vb[3])) railD += 'M' + l.map(pt).join('L');
   }
   const desc = m.district
     ? `Map of ${d.department}'s district as drawn in NERIS, with ${st.length} station${st.length === 1 ? '' : 's'} and ${nbs.length} neighboring district${nbs.length === 1 ? '' : 's'}.`
@@ -1598,7 +1600,8 @@ function popHow(d, cov) {
       <li><b>How a block is placed in the district:</b> a block counts in full when its internal point falls inside the jurisdiction boundary the department drew in NERIS (the orange area on the map), and doesn't count at all when it falls outside. The district's figure is the sum of those blocks. Blocks are small, so the few that straddle the boundary roughly even out. Where two departments' drawings overlap, a block in the overlap counts in both, so neighbors' figures can add up to more than the area's population.</li>
       ${years.length ? `<li><b>Earlier censuses (${years.join(' and ')}):</b> the same count, using that census's blocks inside <em>today's</em> NERIS boundary, so the chart shows how many people live in the area the district covers now, not what the district covered then. These are recounted every 90 days.</li>` : ''}
       <li><b>Limits:</b> the figure is only as good as the boundary the department drew. It counts where people live (the census counts people at home), not daytime or seasonal population. It's 2020's count, not an estimate for this year.</li>
-    </ul></section>`;
+    </ul>
+    <p class="fd-card-sub">More detail, with diagrams and worked examples from real districts (blocks on the boundary, overlapping districts, checking a number yourself): <a href="https://github.com/zspalding12083/fire-dashboard/blob/main/docs/population.md" target="_blank" rel="noopener noreferrer">How the dashboard counts the people in a fire district ↗</a></p></section>`;
 }
 function radioCard(r) {
   if (!r) return '';
