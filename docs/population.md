@@ -106,8 +106,25 @@ area full of summer homes it could be many more.
 
 Departments draw their own boundaries in NERIS, and neighbors' drawings don't always agree. When
 two districts overlap, a block whose internal point is in the overlap counts **for both**, so adding up
-neighboring districts' figures can count the same people twice. Town and county figures can't
-double-count like this: census blocks fit exactly inside towns and counties.
+neighboring districts' figures can count the same people twice.
+
+In Dutchess County, the Arlington Fire District and the LaGrange Fire District each drew a district
+that takes in part of the Town of LaGrange, and their drawings overlap by about 50 km². The 104
+populated blocks in the overlap, all in the Town of LaGrange, have 9,704 people, and both departments'
+figures include them:
+
+| | People in the district |
+|---|---|
+| Arlington Fire District | 44,367 |
+| LaGrange Fire District | 27,049 |
+| Added together | 71,416 |
+| Counted by both (the overlap) | 9,704 |
+| Different people actually living in the two districts | 61,712 |
+
+The dashboard can't tell which drawing is right there, or whether the two departments really do share
+that area (some neighbors answer calls in each other's districts), so it counts the overlap for both.
+Town and county figures can't double-count like this: census blocks fit exactly inside towns and
+counties.
 
 ## Drawing errors, and how the dashboard handles them
 
@@ -133,19 +150,11 @@ where.
 
 ### Drawings known to be wrong
 
-Some errors can't be spotted automatically. Lake Mohonk Hose Company #1 protects the Mohonk Mountain
-House and its grounds, but the district it drew in NERIS covers most of the Town of New Paltz, which
-the New Paltz Fire Department protects (town and village). Counted as drawn, it showed 7,083 people,
-every one of them also inside the New Paltz Fire Department's district:
+Some errors can't be spotted automatically: a drawing in the right place that covers the wrong area,
+for example a company that protects a single property but drew most of its town. Those are found by
+people who know the area.
 
-| | People in the district, as drawn |
-|---|---|
-| Lake Mohonk Hose Company #1 | 7,083 |
-| New Paltz Fire Department | 14,407 |
-| Added together | 21,490 |
-| Different people actually living there | 14,407 |
-
-Drawings like this are listed in the dashboard's
+When one is reported, it's listed in the dashboard's
 [corrections file](../firedash/corrections.json) with a note explaining why. A listed drawing isn't
 used at all: no district on the map, no district population and no town coverage from it, and the
 department page shows the note instead. An entry should be removed once the department fixes its
