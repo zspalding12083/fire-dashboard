@@ -133,20 +133,25 @@ with two kinds.
 
 ### Pieces far from the district
 
-A department's drawing can have several pieces, for example a detached area it covers by contract. But
-56 of New York's 1,605 drawings (December 2026) have a piece more than 10 km from the rest of the
-district, and 51 of those are more than 25 km away, some at the other end of the state. Those are
-mistakes made while drawing, not areas the department protects.
+A real fire district can have a piece apart from the rest, but only a nearby one: a stretch of
+interstate the department answers calls on, the other bank of a river, or a neighborhood cut off by a
+town line. Those are a few miles away at most.
 
-The Roosevelt Fire District (Town of Hyde Park, Dutchess County) is one. Besides its district along
-the Hudson, its NERIS drawing has a 70 km² piece near Watkins Glen, 249 km away, and a 2.4 km² piece on
-Long Island, 97 km away. Counted as drawn, its district had 26,311 people, and its map was zoomed out to
-cover half the state.
+Some NERIS drawings also have pieces at the other end of the state. These are mistakes made while
+drawing (for example a shape copied in from somewhere else), not areas the department covers. In
+December 2026, 56 of New York's 1,605 drawings had a piece more than 10 km (about 6 miles) from the rest
+of the district, and 51 of those pieces were more than 25 km away.
+
+The Roosevelt Fire District in the Town of Hyde Park, Dutchess County, is one. Its district is along the
+Hudson in Hyde Park, but the drawing it submitted to NERIS also includes a 70 km² shape near Watkins
+Glen, 249 km away, and a 2.4 km² shape on Long Island, 97 km away. Roosevelt doesn't protect either
+place. Taken as drawn, the shapes added 5,290 people who live nowhere near Hyde Park (26,311 instead
+of 21,021), and the map zoomed out to cover half the state.
 
 So at each refresh the dashboard finds the piece of a drawing nearest the department's stations and
 headquarters, keeps it and any other piece within 10 km of it, and leaves the rest out of the map and
-the population count. The department page says which pieces were left out, how big they are, and
-where.
+the population count. The department page lists what was left out, how big it is, and where, so the
+department can fix its drawing in NERIS.
 
 ### Drawings known to be wrong
 
