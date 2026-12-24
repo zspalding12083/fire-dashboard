@@ -48,6 +48,7 @@ minutes to an hour, depending on the state.
 | NERIS departments, stations, incidents | every night, 4:15 AM | automatic |
 | Census boundaries, 2020 population, ZIP areas, hamlets | every night | automatic |
 | Census counts 1980–2020 (state and counties; 2000–2020 for towns and districts) | every night; 2000 and 2010 districts every 90 days | automatic |
+| Weather warnings (National Weather Service, since 2014) | every night | automatic |
 | Firefighter counts | one reading a month, kept | automatic (NERIS has no history, so the trend starts when you install) |
 | FCC radio licenses | every 6 months | automatic download; the 425 MB file is deleted after reading |
 | NFIRS history (1980–2025) | once a year, when FEMA posts a new year | by hand (FEMA refuses scripted downloads) |
@@ -55,7 +56,12 @@ minutes to an hour, depending on the state.
 
 To add an NFIRS year, download it from FEMA's NFIRS annual data page and copy it into
 `/srv/firedash/nfirs`. The next night's refresh reads it, after which you can delete the
-zip to save space; the history stays in the database. You can also copy a newer FCC file
+zip to save space; the history stays in the database.
+
+The weather section on department pages compares calls day by day, so it needs the 2014–2025 zips
+to have been read by a version that has that section. If yours were read before, and since deleted,
+the section starts with 2026; copy those zips in again and the next refresh reads the daily counts
+from them, leaving the rest of the history as it is. You can also copy a newer FCC file
 (`l_LMpriv.zip`) into `/srv/firedash/fcc` at any time.
 
 For the 911 center names on county pages, open the FCC's
@@ -124,6 +130,70 @@ Then paste the new key or pin into the plugin's settings.
 ```bash
 cd fire-dashboard && git pull && sudo ./deploy/install.sh
 ```
+
+If the server has no copy of the repository (or no `git`), update it from a computer that does. Run
+these in the `fire-dashboard` folder, with your server's address for `SERVER`:
+
+```bash
+rsync -a --delete --exclude __pycache__ firedash deploy SERVER:firedash/
+ssh -t SERVER 'sudo ~/firedash/deploy/install.sh --refresh'
+```
+
+`ssh -t` lets `sudo` ask for its password. `--refresh` brings the data up to date right away, in the
+background, instead of waiting for the night; new sections that need new data show up when it's done.
+
+## Setting up another server
+
+Each server keeps its own database, key and certificate, and refreshes itself.
+
+1. **Copy the code**, from the `fire-dashboard` folder on your computer:
+
+   ```bash
+   rsync -a --delete --exclude __pycache__ firedash deploy SERVER:firedash/
+   ```
+
+2. **Install it.** This also creates the folders used in the next step:
+
+   ```bash
+   ssh -t SERVER 'sudo ~/firedash/deploy/install.sh'
+   ```
+
+3. **Copy the files that are added by hand**, if you have them: the 911 registry, and either the NFIRS
+   zips or a single department's `nfirs_days*.csv` (see [Adding NFIRS history](README.md#adding-nfirs-history)):
+
+   ```bash
+   scp masterpsapregistry*.csv SERVER:/srv/firedash/psap/
+   scp nfirs_days*.csv SERVER:/srv/firedash/nfirs/
+   ```
+
+4. **Load the data.** On a new server, open `http://SERVER:9480/#/settings` and pick your state. If
+   you started from a [ready-made database](README.md#ready-made-database), the state is already there, but
+   it has the data of the day it was made: start a refresh.
+
+   ```bash
+   ssh -t SERVER 'sudo systemctl start --no-block firedash-refresh.service'
+   ```
+
+5. **Watch it** (Ctrl+C stops watching, not the refresh):
+
+   ```bash
+   ssh -t SERVER 'sudo journalctl -fu firedash-refresh'
+   ```
+
+   The first refresh takes much longer than a normal night: it also counts the 2000 and 2010 Census
+   blocks and downloads the FCC license file. The log can sit still for several minutes. The main data is
+   in at `refresh ok`; licenses, 911 centers and weather warnings follow.
+
+6. **Check that it refreshes every night.** `NEXT` should show a time, and after the first night `LAST` too:
+
+   ```bash
+   ssh SERVER 'systemctl list-timers firedash-refresh.timer'
+   ```
+
+   If a department page has no district map, or its data stops at an old date, the refresh hasn't run.
+
+To use the new server for the website, put its key and certificate pin in the plugin's settings; they
+differ from the first server's.
 
 ## Troubleshooting the connection test
 

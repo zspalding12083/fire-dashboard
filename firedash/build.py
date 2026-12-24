@@ -6,7 +6,7 @@ import math
 import re
 from collections import Counter, defaultdict
 
-from . import geo, store
+from . import geo, store, weather
 from .nfirs import CATS as NFIRS_CATS, PREFIX_41 as NFIRS_PREFIX_41
 from .store import STATE_NAMES, STATES, county_name, id_range, inc_table
 
@@ -902,6 +902,18 @@ def _boundary_note(v, d):
     return {"kind": "stray", "pieces": pieces}
 
 
+def _weather(v, d, meta):
+    """Weather warnings and the calls on warning days (weather.py), or None before they are loaded."""
+    if not _has(v, "wx_event"):
+        return None
+    days = defaultdict(Counter)
+    for r in v.db.execute(f"SELECT substr(call_local,1,10) day, type_1, count(*) n FROM {inc_table(v.state)} "
+                          "WHERE neris_id_dept=? GROUP BY 1,2", (d["neris_id"],)):
+        days[r["day"]][r["type_1"]] += r["n"]
+    names = {r["code"]: r["descr"] for r in v.q("SELECT code, descr FROM nfirs_codes WHERE field='INC_TYPE'")}
+    return weather.department(v.db, d, meta["year"], meta["months"][-1], days, names, lambda t: type_label(t)[0])
+
+
 def department(db, neris_id, month=None):
     st = store.BY_FIPS.get(neris_id[2:4])
     if not st:
@@ -1037,4 +1049,4 @@ def department(db, neris_id, month=None):
     }
     return {"meta": meta, "department": profile, "stations": stations, "unit_types": unit_types,
             "monthly": months_out, "detail": detail, "history": history, "coverage": _coverage(v, d), "radio": _radio(v, d),
-            "map": _map(v, d, stations), "boundary": _boundary_note(v, d)}
+            "map": _map(v, d, stations), "boundary": _boundary_note(v, d), "weather": _weather(v, d, meta)}

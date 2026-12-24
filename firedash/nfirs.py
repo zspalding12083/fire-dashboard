@@ -40,6 +40,7 @@ class Unsupported(Exception):
     """A zip this importer cannot read and should not retry (an older NFIRS format)."""
 
 
+DAYS_FROM = 2014   # calls per day are kept from this year on, to compare with weather warnings
 SETTLE = 600   # a zip changed in the last 10 minutes may still be copying in
 
 
@@ -136,6 +137,24 @@ def _date(v):
     return None, None
 
 
+def _day(v):
+    """INC_DATE -> 'YYYY-MM-DD', or None."""
+    v = _clean(v)
+    if re.fullmatch(r"\d{7,8}", v):
+        v = v.zfill(8)
+        y, m, d = v[4:8], v[0:2], v[2:4]
+    elif re.match(r"\d{4}-\d{2}-\d{2}", v):
+        y, m, d = v[:4], v[5:7], v[8:10]
+    elif re.match(r"\d{1,2}/\d{1,2}/\d{4}", v):
+        m, d, y = v[:10].split()[0].split("/")
+    else:
+        return None
+    try:
+        return dt.date(int(y), int(m), int(d)).isoformat()
+    except ValueError:
+        return None
+
+
 def _stamp(v):
     """ALARM / ARRIVAL (MMDDYYYYHHMM, or ISO) -> minutes since epoch, or None."""
     v = _clean(v)
@@ -162,7 +181,7 @@ def read_zip(path, states, log, tmp_parent=None):
 def _read_zip(path, want, log, tmp):
     with zipfile.ZipFile(path) as zf:
         members = list(_members(zf, path, tmp))
-        out = {"fd": {}, "month": {}, "type": {}, "codes": [], "rows": 0, "years": set()}
+        out = {"fd": {}, "month": {}, "type": {}, "codes": [], "rows": 0, "years": set(), "day": {}}
 
         op = _find(members, "codelookup")
         if op:
@@ -246,6 +265,10 @@ def _read_zip(path, want, log, tmp):
                     m[2] += 1
                 tk = (st, fdid, year, it or None)
                 out["type"][tk] = out["type"].get(tk, 0) + 1
+                day = _day(r[i_date]) if year >= DAYS_FROM else None
+                if day:
+                    out["day"].setdefault((st, fdid, day), {}).setdefault(it, 0)
+                    out["day"][(st, fdid, day)][it] += 1
                 out["rows"] += 1
                 out["years"].add(year)
             log(f"  {os.path.basename(path)}: {out['rows']:,} incidents kept for {', '.join(sorted(want))}")
@@ -344,9 +367,79 @@ def read_41(path, members, want, out, log):
     return out
 
 
+def day_rows(days):
+    """nfirs_day rows from {(state, fdid, day): {type: n}}."""
+    out = []
+    for (st, fdid, day), types in days.items():
+        n = sum(types.values())
+        top = sorted(((k, v) for k, v in types.items() if k), key=lambda x: (-x[1], x[0]))[:2]
+        out.append((st, fdid, day, n, json.dumps(top, separators=(",", ":")) if n >= 3 and top else None))
+    return out
+
+
+def save_days(db, got, states, name, size):
+    """Store a zip's calls per day. Call inside a transaction."""
+    for st in states:
+        for y in got["years"]:
+            db.execute("DELETE FROM nfirs_day WHERE state=? AND day >= ? AND day < ?", (st, f"{y}-01-01", f"{y + 1}-01-01"))
+        db.execute("INSERT OR REPLACE INTO nfirs_day_done VALUES (?,?,?)", (name, size, st))
+    db.executemany("INSERT OR REPLACE INTO nfirs_day VALUES (?,?,?,?,?)",
+                   [r for r in day_rows(got["day"]) if r[0] in states])
+
+
+def import_day_files(db, folder, states, log=print):
+    """Calls per day for single departments, from nfirs_days*.csv files in the NFIRS folder (columns state,
+    fdid, day, type; one row per incident): for when the yearly zips are not at hand. A department's day
+    already read from a zip is left alone."""
+    for name in sorted(os.listdir(folder)) if folder and os.path.isdir(folder) else []:
+        if not re.fullmatch(r"nfirs_days.*\.csv", name, re.I):
+            continue
+        path = os.path.join(folder, name)
+        size = os.path.getsize(path)
+        if db.execute("SELECT 1 FROM nfirs_day_done WHERE file=? AND size=?", (name, size)).fetchone():
+            continue
+        try:
+            days = {}
+            with open(path, newline="") as f:
+                for r in csv.DictReader(f):
+                    day = _day(r["day"])
+                    if day and int(day[:4]) >= DAYS_FROM and r["state"] in states:
+                        t = days.setdefault((r["state"], r["fdid"], day), {})
+                        t[r["type"]] = t.get(r["type"], 0) + 1
+            with db:
+                db.executemany("INSERT OR IGNORE INTO nfirs_day VALUES (?,?,?,?,?)", day_rows(days))
+                for st in {k[0] for k in days}:
+                    db.execute("INSERT OR REPLACE INTO nfirs_day_done VALUES (?,?,?)", (name, size, st))
+            log(f"NFIRS: {name}: calls on {len(days)} days")
+        except Exception as e:   # noqa: BLE001 - an extra; tried again next time
+            log(f"NFIRS: {name} skipped: {type(e).__name__}: {e}")
+
+
+def _import_days(db, path, states, log, tmp_parent):
+    """Read calls per day from a zip whose monthly counts are already in. True if all went well."""
+    name, size = os.path.basename(path), os.path.getsize(path)
+    rows = db.execute("SELECT state, years FROM nfirs_done WHERE file=? AND size=?", (name, size)).fetchall()
+    have = {r[0] for r in db.execute("SELECT state FROM nfirs_day_done WHERE file=? AND size=?", (name, size))}
+    todo = [r["state"] for r in rows if r["state"] in states and r["state"] not in have
+            and any(y >= DAYS_FROM for y in json.loads(r["years"] or "[]"))]
+    if not todo:
+        return True
+    log(f"NFIRS: reading calls per day from {name} for {', '.join(todo)} ...")
+    try:
+        got = read_zip(path, todo, log, tmp_parent)
+        with db:
+            save_days(db, got, todo, name, size)
+        return True
+    except Exception:   # noqa: BLE001 - tried again next time
+        db.rollback()
+        log(traceback.format_exc())
+        return False
+
+
 def import_dir(db, folder, states, log=print):
     """Read every zip in the folder for every state it has not been read for yet. True if all went well."""
     from . import store
+    import_day_files(db, folder, states, log)
     files = zips(folder)
     if not files or not states:
         return True
@@ -359,6 +452,7 @@ def import_dir(db, folder, states, log=print):
         done = {r[0] for r in db.execute("SELECT state FROM nfirs_done WHERE file=? AND size=?", (name, size))}
         todo = [s for s in states if s not in done]
         if not todo:
+            ok = _import_days(db, path, states, log, tmp_parent) and ok
             continue
         if time.time() - os.path.getmtime(path) < SETTLE:
             log(f"NFIRS: skipping {name} for now: it changed in the last {SETTLE // 60} minutes (still copying?)")
@@ -379,6 +473,7 @@ def import_dir(db, folder, states, log=print):
                 db.executemany("INSERT INTO nfirs_month VALUES (?,?,?,?,?,?,?)",
                                [(*k, *v) for k, v in got["month"].items()])
                 db.executemany("INSERT INTO nfirs_type VALUES (?,?,?,?,?)", [(*k, v) for k, v in got["type"].items()])
+                save_days(db, got, todo, name, size)
                 if years:
                     for st in todo:
                         store.rebuild_nfirs_year(db, st, years)

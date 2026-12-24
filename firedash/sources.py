@@ -137,6 +137,35 @@ def counties(state_fips):
         "where": f"STATE='{state_fips}'", "outFields": "GEOID", "maxAllowableOffset": 0.0001}, page=200) if r]
 
 
+# National Weather Service public forecast zones, and the Iowa Environmental Mesonet's archive of warnings
+WEATHER_ZONES = ("https://mapservices.weather.noaa.gov/static/rest/services/nws_reference_maps/"
+                 "nws_reference_map/MapServer/8")
+WEATHER_EVENTS = "https://mesonet.agron.iastate.edu/json/vtec_events_byugc.py"
+
+
+def weather_zones(state):
+    """A state's public forecast zones: list of (UGC such as NYZ064, rings), simplified to about 100 m."""
+    out, off = [], 0
+    while True:
+        j = _query(WEATHER_ZONES, {"where": f"state='{state}'", "outFields": "state_zone", "returnGeometry": "true",
+                                   "outSR": 4326, "maxAllowableOffset": 0.001, "geometryPrecision": 5,
+                                   "orderByFields": "objectid", "resultOffset": off, "resultRecordCount": 200})
+        feats = j.get("features", [])
+        out += [(f"{state}Z{f['attributes']['state_zone'][2:]}", (f.get("geometry") or {}).get("rings", [])) for f in feats]
+        off += len(feats)
+        if not feats or not j.get("exceededTransferLimit"):
+            break
+    if not out:
+        raise RuntimeError(f"no forecast zones for {state}")
+    return out
+
+
+def weather_events(ugc, start, end):
+    """Every watch, warning and advisory issued for a county or zone from start up to end (dates)."""
+    q = urllib.parse.urlencode({"ugc": ugc, "sdate": start.isoformat(), "edate": end.isoformat()})
+    return json.loads(_get(f"{WEATHER_EVENTS}?{q}", timeout=90, tries=3))["events"]
+
+
 def jurisdictions(prefix):
     """Departments' own jurisdiction boundaries from NERIS: list of (neris_id, rings), simplified to about 20 m."""
     return [(a["neris_id"], r) for a, r in _polygons(NERIS_DEPTS + "/2", {

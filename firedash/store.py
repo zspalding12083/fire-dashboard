@@ -186,6 +186,19 @@ CREATE TABLE IF NOT EXISTS ff_hist (
 CREATE TABLE IF NOT EXISTS county_fcc (
   fips TEXT, usi INTEGER, kind TEXT, state TEXT, PRIMARY KEY (fips, usi)
 );
+-- National Weather Service warnings and advisories (weather.py) by county or forecast zone (UGC); first and
+-- last are the local days it covered. dept_wx: each department's county and zone. wx_ugc: read through when
+CREATE TABLE IF NOT EXISTS wx_event (
+  ugc TEXT, vkey TEXT, kind TEXT, sig TEXT, name TEXT, first TEXT, last TEXT, PRIMARY KEY (ugc, vkey)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS wx_ugc (ugc TEXT PRIMARY KEY, state TEXT, through TEXT);
+CREATE TABLE IF NOT EXISTS dept_wx (neris_id TEXT PRIMARY KEY, county TEXT, zone TEXT, state TEXT);
+-- NFIRS calls per day from 2014 on, to compare with the warnings; types: the day's two most common
+-- incident types, on days with 3 or more calls. nfirs_day_done: the files read for it
+CREATE TABLE IF NOT EXISTS nfirs_day (
+  state TEXT, fdid TEXT, day TEXT, n INTEGER, types TEXT, PRIMARY KEY (state, fdid, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS nfirs_day_done (file TEXT, size INTEGER, state TEXT, PRIMARY KEY (file, size, state));
 CREATE TABLE IF NOT EXISTS fcc_meta (key TEXT PRIMARY KEY, value TEXT);
 -- share of each department's NERIS jurisdiction (land only) that lies in each municipality, and
 -- town_share: the share of the municipality's land that the jurisdiction covers
@@ -938,8 +951,11 @@ def drop_state(db, state):
             db.execute(f"DELETE FROM {t} WHERE {c} >= ? AND {c} < ?", (lo, hi))
         db.execute(f"DROP TABLE IF EXISTS {inc_table(state)}")
         db.execute("DELETE FROM fcc_freq WHERE usi IN (SELECT usi FROM fcc_license WHERE state=?)", (state,))
-        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc", "muni_pop", "shapes", "boundary_notes"):
+        for t in ("nfirs_fd", "nfirs_month", "nfirs_year", "nfirs_type", "nfirs_done", "places", "fcc_license", "dept_fcc", "muni_pop", "shapes", "boundary_notes",
+                  "nfirs_day", "nfirs_day_done", "dept_wx"):
             db.execute(f"DELETE FROM {t} WHERE state=?", (state,))
+        db.execute("DELETE FROM wx_event WHERE ugc IN (SELECT ugc FROM wx_ugc WHERE state=?)", (state,))
+        db.execute("DELETE FROM wx_ugc WHERE state=?", (state,))
         db.execute("DELETE FROM loaded_states WHERE state=?", (state,))
         db.execute("INSERT INTO refresh_log (started, finished, ok, counts, message, state) VALUES (?,?,1,NULL,?,?)",
                    (_now(), _now(), "state removed", state))
@@ -960,6 +976,7 @@ def refresh(db, nfirs_dir=None, states=None, log=print):
         ok = nfirs.import_dir(db, nfirs_dir, states or loaded(db, ("ok",)), log) and ok
     refresh_fcc(db, states or loaded(db, ("ok",)), log, fcc_dir=fcc_dir_of(nfirs_dir))
     refresh_psap(db, states or loaded(db, ("ok",)), log, psap_dir_of(nfirs_dir))
+    refresh_weather(db, states or loaded(db, ("ok",)), log)
     db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     compact(db, log)
     return ok
@@ -984,6 +1001,16 @@ def fcc_dir_of(nfirs_dir):
 def psap_dir_of(nfirs_dir):
     """The FCC 911 registry CSV goes in a folder beside the NFIRS one (/srv/firedash/psap)."""
     return os.path.join(os.path.dirname(os.path.abspath(nfirs_dir)), "psap") if nfirs_dir else None
+
+
+def refresh_weather(db, states, log=print):
+    """Weather warnings for the departments' counties and zones. An extra: failures are logged only."""
+    from . import weather
+    try:
+        return weather.refresh(db, list(states), log)
+    except Exception:
+        log(traceback.format_exc())
+        return False
 
 
 def refresh_psap(db, states, log=print, folder=None):
@@ -1021,6 +1048,8 @@ def load_queued(db, nfirs_dir=None, log=print):
         if nfirs_dir and os.path.isdir(nfirs_dir):
             nfirs.import_dir(db, nfirs_dir, [st], log)
         refresh_fcc(db, loaded(db, ("ok",)), log, fcc_dir=fcc_dir_of(nfirs_dir))
+        if st in loaded(db, ("ok",)):
+            refresh_weather(db, [st], log)
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         done.append(st)
 

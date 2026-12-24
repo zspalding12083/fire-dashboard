@@ -274,6 +274,10 @@ function textWidth(svg, labels, cls) {
 const widthOf = (host) => Math.max(260, host.clientWidth || 600);
 
 // ---------- charts ----------
+// Top of an axis of counts: at least max, and its four steps are round whole numbers.
+function wholeMax(max) {
+  for (let p = 1; ; p *= 10) for (const s of [1, 2, 3, 4, 5, 6, 8, 10, 12, 15]) if (4 * s * p >= max) return 4 * s * p;
+}
 // Horizontal bars. rows: [{label, v, color, tip:[lines], href}]
 function hbars(host, rows, aria, rowH = 20) {
   host.replaceChildren();
@@ -338,14 +342,14 @@ function coverage(host, months, depts, val, hrefOf) {
 
 // Vertical stacked bars by incident category. data: [{key, label, long, by_type:{cat:n}}]
 // order/color: the category order and color function (NERIS categories by default).
-function stackedBars(host, data, { selected, onPick, order = CATS, color = catColor, pickHint = 'Click to show this month', H = 220, bands = null } = {}) {
+function stackedBars(host, data, { selected, onPick, order = CATS, color = catColor, pickHint = 'Click to show this month', H = 220, bands = null, unit = 'incidents', aria = 'Stacked bar chart of incidents by category', whole = false } = {}) {
   host.replaceChildren();
   const W = widthOf(host), m = { l: 44, r: 6, t: bands ? 22 : 8, b: 22 };
   if (bands) H += 14;
-  const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': 'Stacked bar chart of incidents by category' }, host);
+  const svg = el('svg', { width: W, height: H, role: 'img', 'aria-label': aria }, host);
   const totals = data.map((d) => Object.values(d.by_type).reduce((a, b) => a + b, 0));
   const max = Math.max(1, ...totals);
-  const step = Math.pow(10, Math.floor(Math.log10(max))); const nice = Math.ceil(max / step) * step;
+  const step = Math.pow(10, Math.floor(Math.log10(max))); const nice = whole ? wholeMax(max) : Math.ceil(max / step) * step;
   const y = (v) => H - m.b - (H - m.t - m.b) * v / nice;
   for (let i = 0; i <= 4; i++) {
     const v = nice * i / 4;
@@ -378,7 +382,7 @@ function stackedBars(host, data, { selected, onPick, order = CATS, color = catCo
     });
     const lab = el('text', { x: m.l + i * bw + bw / 2, y: H - 6, 'text-anchor': 'middle', style: selected === d.key ? 'fill:var(--fg);font-weight:600' : '' }, g);
     lab.textContent = typeof d.label === 'function' ? d.label(bw) : d.label;
-    g.addEventListener('pointermove', (ev) => tp.show(ev, [d.long || d.key, ...(d.disabled ? [] : [fmt(totals[i]) + ' incidents']),
+    g.addEventListener('pointermove', (ev) => tp.show(ev, [d.long || d.key, ...(d.disabled ? [] : [fmt(totals[i]) + ' ' + unit]),
       ...segs.map((c) => `${c}: ${fmt(d.by_type[c])}`), ...(d.note ? [d.note] : []), ...(pick ? [pickHint] : [])]));
     g.addEventListener('pointerleave', () => tp.hide());
     if (pick) {
@@ -393,6 +397,89 @@ function stackedBars(host, data, { selected, onPick, order = CATS, color = catCo
     }
   });
 }
+// ---------- weather warnings and calls (department page, just above History) ----------
+const WX_COLOR = { 'Heat and cold': 'var(--c7)', 'Wind and thunderstorm': 'var(--c4)', 'Flood': 'var(--c1)', 'Winter storm': 'var(--c3)' };
+const wxColor = (k) => WX_COLOR[k] || 'var(--road1)';   // calls: the neutral bar
+const wxTimes = (v) => v == null ? '—' : v.toFixed(1) + '×';
+const wxDay = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
+const wxSum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
+function weatherSection(w, name) {
+  if (!w) return '';
+  const all = w.compare.all, ys = w.years, span = ys.length ? (ys.length > 1 ? `${ys[0]} to ${monthName(w.calls_through)}` : `${ys[0]}${w.calls_through.endsWith('-12') ? '' : ', through ' + monthName(w.calls_through)}`) : '';
+  const lede = all.times ? `${esc(name)} had <b>${all.times.toFixed(1)} times</b> its usual number of calls on days with a weather warning (${span}).`
+    : `There are too few calls or warning days here for a fair comparison, so this shows the counts only.`;
+  return `<section id="weather" style="display:flex;flex-direction:column;gap:var(--gap)">
+    <div><h2 class="fd-section" style="margin-bottom:0">Weather warnings and calls <span class="fd-muted">National Weather Service</span></h2>
+    <p class="fd-lede" id="wx-lede">${lede}</p><p class="fd-note" id="wx-year"></p></div>
+    <div class="fd-chips" role="group" aria-label="Show warnings by month or by year" style="margin:0"><button class="fd-chip" data-wx="month"></button><button class="fd-chip" data-wx="year">By year</button></div>
+    <div class="fd-grid2">
+      <section class="fd-card"><h3 class="fd-card-h" id="wx-h"></h3><p class="fd-card-sub">Warnings issued for its county and forecast zone, above its calls</p>
+        ${legendCats(w.kinds, w.kinds, wxColor)}
+        <p class="fd-tile-label" style="margin:0">Warnings issued</p><div class="fd-chart" id="wx-warn"></div>
+        <p class="fd-tile-label" style="margin:12px 0 0">Calls</p><div class="fd-chart" id="wx-calls"></div><p class="fd-note" id="wx-note"></p></section>
+      <section class="fd-card"><h3 class="fd-card-h">The same numbers</h3><p class="fd-card-sub" id="wx-tsub"></p><div id="wx-tbl"></div></section>
+    </div>
+    <div class="fd-grid2">
+      <section class="fd-card"><h3 class="fd-card-h">Which warnings bring more calls</h3><p class="fd-card-sub">Calls on days with each kind of warning, compared with the other days of the same month${span ? ', ' + span : ''}</p>${w.by_kind.some((k) => k.times) ? '<p class="fd-tile-label" style="margin:0">Times the usual number of calls (1 is an ordinary day)</p><div class="fd-chart" id="wx-kbars" style="margin-bottom:12px"></div>' : ''}<div id="wx-kinds"></div></section>
+      <section class="fd-card"><h3 class="fd-card-h">Busiest days</h3><p class="fd-card-sub" id="wx-bsub"></p><div id="wx-busy"></div></section>
+    </div>
+    <details class="fd-details"><summary>How to read this</summary>
+      <p><b>How days are compared.</b> Each day with a warning is compared with days in the same month that had none, so the time of year doesn't skew the result. “Times usual” is left blank when there are too few warning days or calls to be fair.</p>
+      ${w.without_top ? `<p><b>Big storms carry a lot of it.</b> Without the 10 busiest warning days, it is ${w.without_top.toFixed(1)} times the usual calls. On ${pct(w.quiet_days, w.warning_days)} of the warning days there were no calls at all.</p>` : ''}
+      <p><b>A warning covers an area, not a district.</b> These are for its county (${esc(w.area.county)})${w.area.zone ? ` and forecast zone (${esc(w.area.zone)})` : ''}, so a storm may have missed this department.</p>
+      <p><b>Only warnings are counted.</b> Watches and advisories are not, and neither are fog, frost, freeze and red flag warnings. Busiest days also list advisories.</p>
+      ${w.left_out.length ? `<p><b>Months left out of the comparison</b> for having few or no calls on record: ${w.left_out.map((m) => monthName(m)).join(', ')}.</p>` : ''}
+      <p><b>This doesn't prove cause.</b> It shows how many calls came on warning days, not that weather caused any one of them.</p></details>
+  </section>`;
+}
+function weatherView(w) {   // returns draw(year): year is the one picked in the page's Year menu
+  if (!w) return () => {};
+  let year = w.neris_year, by = 'month';
+  const wYears = Object.keys(w.warnings).map((m) => m.slice(0, 4));
+  const draw = () => {
+    const root = $('#weather'); if (!root) return;
+    const monthly = by === 'month', name = (k) => k === 'Wind and thunderstorm' ? 'Wind / storm' : k === 'Heat and cold' ? 'Heat / cold' : k === 'Winter storm' ? 'Winter' : k;
+    root.querySelectorAll('[data-wx]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.wx === by)); if (b.dataset.wx === 'month') b.textContent = 'By month, ' + year; });
+    const hasCalls = w.years.includes(year), old = +year < 2014, cy = w.compare[year];
+    const noCalls = year === w.neris_year ? `NERIS has no calls from this department for ${year} yet.` : `Calls by day aren't loaded for ${year}.`;
+    $('#wx-year').textContent = old ? `This section starts in 2014: before that, NFIRS doesn't have every kind of call.`
+      : !hasCalls ? `${noCalls} Only the warnings are shown.`
+      : w.years.length > 1 && cy ? (cy.times ? `In ${year}: ${cy.times.toFixed(1)} times, with ${fmt(cy.calls)} calls on ${fmt(cy.days)} warning days (about ${fmt(Math.round(cy.expected))} expected).` : `In ${year} alone there were too few warning days or calls to compare.`) : '';
+    let rows;
+    if (monthly) rows = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`).map((m) => ({ key: m, long: monthName(m),
+      label: (bw) => monthName(m, bw > 30 ? 'short' : 'narrow'), w: w.warnings[m] || {}, c: m in w.months ? w.months[m] : null, future: m > w.warnings_through.slice(0, 7) }));
+    else {
+      const ys = [...new Set([...wYears, ...w.years])].sort();
+      rows = ys.map((y) => { const o = {}; let c = null;
+        for (const m in w.warnings) if (m.startsWith(y)) for (const k in w.warnings[m]) o[k] = (o[k] || 0) + w.warnings[m][k];
+        for (const m in w.months) if (m.startsWith(y)) c = (c || 0) + w.months[m];
+        return { key: y, long: y, label: (bw) => bw > 34 ? y : '’' + y.slice(2), w: o, c }; });
+    }
+    $('#wx-h').textContent = monthly ? `Warnings and calls by month, ${year}` : 'Warnings and calls by year';
+    stackedBars($('#wx-warn'), rows.map((r) => ({ ...r, by_type: r.w })), { order: w.kinds, color: wxColor, H: 180, unit: 'warnings', whole: true, aria: 'Warnings issued, stacked by kind; the table beside it has the numbers' });
+    stackedBars($('#wx-calls'), rows.map((r) => ({ ...r, by_type: r.c ? { Calls: r.c } : {}, disabled: r.c === null, note: r.c === null ? 'Calls not available' : r.c ? '' : 'No calls on record' })), { order: ['Calls'], color: wxColor, H: 180, unit: 'calls', whole: true, aria: 'Calls; the table beside it has the numbers' });
+    const cut = w.calls_through;
+    $('#wx-note').textContent = !cut ? '' : (monthly ? year === cut.slice(0, 4) : true) && !cut.endsWith('-12') ? `Calls are shown through ${monthName(cut)}: they reach NERIS about 60 days late. Warnings are through ${wxDay(w.warnings_through)}.` : '';
+    $('#wx-tsub').textContent = monthly ? `By month, ${year}` : 'By year';
+    sortTable($('#wx-tbl'), [{ k: 'key', label: monthly ? 'Month' : 'Year', render: (r) => r.long }, ...w.kinds.map((k) => ({ k, label: name(k), num: true })),
+      { k: 'total', label: 'All warnings', num: true }, { k: 'c', label: 'Calls', num: true }],
+      rows.map((r) => { const o = { key: r.key, long: r.long, c: r.c, total: r.future ? null : wxSum(r.w) }; w.kinds.forEach((k) => { o[k] = r.future ? null : (r.w[k] || 0); }); return o; }), { sortKey: 'key', sortDir: 1 });
+    if ($('#wx-kbars')) hbars($('#wx-kbars'), w.by_kind.filter((k) => k.times).sort((a, b) => b.times - a.times).map((k) => ({ label: k.kind, v: +k.times.toFixed(1), color: wxColor(k.kind),
+      tip: [k.kind, wxTimes(k.times) + ' the usual calls', `${fmt(k.calls)} calls on ${fmt(k.days)} days, about ${fmt(Math.round(k.expected))} expected`] })), 'Bar chart of calls on warning days, as a multiple of the usual number');
+    sortTable($('#wx-kinds'), [{ k: 'kind', label: 'Kind of warning', render: (r) => swatch(wxColor(r.kind), r.kind) }, { k: 'days', label: 'Days', num: true }, { k: 'calls', label: 'Calls', num: true },
+      { k: 'expected', label: 'Usual calls', num: true, render: (r) => fmt(Math.round(r.expected)) }, { k: 'times', label: 'Times usual', num: true, render: (r) => wxTimes(r.times) }],
+      [...w.by_kind, { kind: 'Any warning', ...w.compare.all }], { sortKey: 'times' });
+    const busy = (monthly ? w.busiest[year] : w.busiest.all) || [];
+    $('#wx-bsub').textContent = (monthly ? year : 'All years') + ', with the warnings and advisories in effect that day';
+    if (!busy.length) $('#wx-busy').innerHTML = `<p class="fd-muted">${monthly && !hasCalls ? esc(noCalls) : 'No day with more than one call.'}</p>`;
+    else sortTable($('#wx-busy'), [{ k: 'day', label: 'Day', render: (r) => wxDay(r.day) }, { k: 'calls', label: 'Calls', num: true },
+      { k: 'fx', label: 'In effect', wrap: true }, { k: 'mostly', label: 'Mostly', wrap: true }],
+      busy.map((b) => ({ ...b, fx: [...b.warnings, ...b.advisories].join(', ') || 'None', mostly: b.types.map((t) => `${t[0]} (${t[1]})`).join(', ') || '—' })), { sortKey: 'calls' });
+  };
+  $('#weather').querySelectorAll('[data-wx]').forEach((b) => b.addEventListener('click', () => { by = b.dataset.wx; draw(); }));
+  return (y) => { if (y) year = String(y); draw(); };
+}
+
 // Months on the x axis: data [{month, by_type}]
 function stackedMonths(host, data, opts = {}) {
   stackedBars(host, data.map((d) => ({ key: d.month, long: monthName(d.month), by_type: d.by_type,
@@ -1159,6 +1246,7 @@ async function viewDept(id, month, hyear) {
       ${card('chart-fire', 'Fire calls', X.fires.n ? `Building damage and smoke alarms on ${fmt(X.fires.n)} fire calls, where recorded` : 'No fire calls in this period')}
     </div>
     </div>
+    ${weatherSection(data.weather, d.short || d.department)}
     ${H ? `<h2 class="fd-section">History, ${H.years[0].year}–${H.years[H.years.length - 1].year} <span class="fd-muted">NFIRS, as ${esc(titleCase(H.fd.name || ''))}${H.fd.fdid ? ' (FDID ' + esc(H.fd.fdid) + ')' : ''}</span></h2>
     <p class="fd-note fd-limits"><b>What this history can show was limited by what was required to be recorded at the time.</b> ${historyNote}</p>
     <div class="fd-grid2">
@@ -1188,11 +1276,13 @@ async function viewDept(id, month, hyear) {
     simple('chart-agency', X.agencies, 'Bar chart of other agencies');
     const fireRows = [...X.fires.building_damage.map((r) => ({ label: 'Damage: ' + r.label.toLowerCase(), n: r.n })), ...X.fires.smoke_alarm.map((r) => ({ label: 'Smoke alarm: ' + r.label.toLowerCase(), n: r.n }))];
     simple('chart-fire', fireRows, 'Bar chart of building damage and smoke alarm status on fire calls', 'var(--c5)', X.fires.n);
+    drawWx();
     if (H) {
       HY.draw();
       hbars($('#chart-htypes'), H.types.map((t) => ({ label: t.label, v: t.n, color: hColor(hcat(t.category)), tip: [t.label, `${t.category} (NFIRS ${t.code || '—'})`, fmt(t.n) + ' incidents'] })), 'Bar chart of the most common NFIRS incident types', 20);
     }
   };
+  const drawWx = weatherView(data.weather);
   const showYear = (y) => {   // a past year replaces the current-year sections, its panel moves to the top
     const card = $('#hy-card');
     if (card) (y ? $('#hy-top') : $('#hy-home')).append(card);
@@ -1201,6 +1291,7 @@ async function viewDept(id, month, hyear) {
     $('#month-chips').hidden = !!y;
     const sel = $('#dept-year');
     if (sel) sel.value = y || String(meta.year);
+    drawWx(y || meta.year);
   };
   const HY = H ? historyYears({ H, scope: { path: 'dept/' + id }, nerisYear: meta.year, nerisTotal: d.incidents_year, initial: hyear, onChange: showYear, closeHint: `Pick ${meta.year} in the Year menu to go back.` }) : null;
   if (HY) $('#dept-year').addEventListener('change', (ev) => { HY.set(ev.target.value); window.scrollTo(0, 0); });
@@ -1701,6 +1792,7 @@ function deptSources(meta, d, data) {
     ${item('Population in its district', 'U.S. Census Bureau 2020 Census blocks', 'https://tigerweb.geo.census.gov/', ', counted where each block\'s internal point is inside the NERIS jurisdiction (<a href="#pop-how" class="fd-jump">details</a>)')}
     ${item('Hamlets and villages', 'USGS Geographic Names (GNIS)', 'https://www.usgs.gov/tools/geographic-names-information-system-gnis')}
     ${item('Post office names for ZIP codes', 'GeoNames', 'https://www.geonames.org/', ' (CC BY 4.0), with ZIP code areas from the Census Bureau')}
+    ${data.weather ? item('Weather warnings', 'National Weather Service', 'https://mesonet.agron.iastate.edu/', ', from the Iowa Environmental Mesonet archive (Iowa State University), read through ' + wxDay(data.weather.warnings_through)) : ''}
     ${item('Radio licenses', 'FCC Universal Licensing System', 'https://www.fcc.gov/uls/transactions/daily-weekly', r.file_time ? ', weekly file of ' + new Date(r.file_time * 1000).toLocaleDateString('en-US', { dateStyle: 'medium' }) : '')}
     ${item('Maps', 'Google Maps', 'https://www.google.com/maps', ', for the GPS links only')}
   </ul><p class="fd-muted">Counts are what departments reported, so they are a floor, not a total. Matches between sources (NFIRS FDID, FCC licensee, towns) are made by this dashboard, not by the sources.</p></footer>`;

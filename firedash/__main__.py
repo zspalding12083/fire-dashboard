@@ -1,4 +1,4 @@
-"""python3 -m firedash --db PATH {serve,refresh,load-state,drop-state,nfirs-import,status,snapshot}"""
+"""python3 -m firedash --db PATH {serve,refresh,load-state,drop-state,nfirs-import,fcc,weather,status,snapshot}"""
 import argparse
 import contextlib
 import gzip
@@ -35,6 +35,7 @@ def main(argv=None):
     sub.add_parser("status", help="show loaded states and the last refreshes")
     fc = sub.add_parser("fcc", help="load FCC radio licenses for the loaded states from the FCC folder beside the NFIRS one")
     fc.add_argument("--zip", help="read this copy of l_LMpriv.zip instead")
+    sub.add_parser("weather", help="read weather warnings for the loaded states now")
     sn = sub.add_parser("snapshot", help="write a compact, gzipped copy of the database (safe while serving)")
     sn.add_argument("out", help="output file, e.g. firedash.db.gz, or - for standard output")
     a = p.parse_args(argv)
@@ -70,6 +71,8 @@ def main(argv=None):
             db.execute("VACUUM")
         elif a.cmd == "fcc":
             sys.exit(0 if store.refresh_fcc(db, store.loaded(db, ("ok",)), log, a.zip, store.fcc_dir_of(a.nfirs_dir)) else 1)
+        elif a.cmd == "weather":
+            sys.exit(0 if store.refresh_weather(db, store.loaded(db, ("ok",)), log) else 1)
         elif a.cmd == "nfirs-import":
             sys.exit(0 if nfirs.import_dir(db, a.nfirs_dir, store.loaded(db, ("ok",)), log) else 1)
         elif a.cmd == "status":
