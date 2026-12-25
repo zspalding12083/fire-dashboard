@@ -410,15 +410,13 @@ const wxSum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
 const wxPer = (w) => w.compare.all.expected / w.compare.all.days >= 3 ? 1 : 10;
 const wxRate = (n, days, per) => { const v = n / days * per; return v >= 10 ? Math.round(v) : +v.toFixed(1); };
 const wxKindColor = (k) => k === 'Any warning' ? 'var(--muted)' : wxColor(k);
-function weatherSection(w, name) {
+function weatherSection(w) {
   if (!w) return '';
   const all = w.compare.all, ys = w.years, span = ys.length ? (ys.length > 1 ? `${ys[0]} to ${monthName(w.calls_through)}` : `${ys[0]}${w.calls_through.endsWith('-12') ? '' : ', through ' + monthName(w.calls_through).split(' ')[0]}`) : '';
-  const per = wxPer(w), inDays = (kind) => per === 1 ? `On ${kind === 'ordinary' ? 'an ordinary day' : 'a day with a weather warning'}` : kind === 'ordinary' ? 'In 10 ordinary days' : 'In 10 days with a weather warning';
-  const lede = all.times ? `${inDays('ordinary')}, ${esc(name)} gets about <b>${fmt(wxRate(all.expected, all.days, per))} calls</b>. ${inDays('warning')}, it gets about <b>${fmt(wxRate(all.calls, all.days, per))}</b>${all.times >= 1.05 ? `, or ${all.times.toFixed(1)} times as many` : all.times <= 0.95 ? ', which is fewer' : ', about the same'} (${span}).`
-    : `There are too few calls or warning days here for a fair comparison, so this shows the counts only.`;
+  const per = wxPer(w);
   return `<section id="weather" style="display:flex;flex-direction:column;gap:var(--gap)">
     <div><h2 class="fd-section" style="margin-bottom:0">Weather warnings and calls <span class="fd-muted">National Weather Service</span></h2>
-    <p class="fd-lede" id="wx-lede">${lede}</p><p class="fd-note" id="wx-year"></p></div>
+    <p class="fd-note" id="wx-year"></p></div>
     <div class="fd-chips" role="group" aria-label="Show warnings by month or by year" style="margin:0"><button class="fd-chip" data-wx="month"></button><button class="fd-chip" data-wx="year">By year</button></div>
     <div class="fd-grid2">
       <section class="fd-card"><h3 class="fd-card-h" id="wx-h"></h3><p class="fd-card-sub">Warnings issued for its county and forecast zone, above its calls</p>
@@ -1262,7 +1260,7 @@ async function viewDept(id, month, hyear) {
       ${card('chart-fire', 'Fire calls', X.fires.n ? `Building damage and smoke alarms on ${fmt(X.fires.n)} fire calls, where recorded` : 'No fire calls in this period')}
     </div>
     </div>
-    ${weatherSection(data.weather, d.short || d.department)}
+    ${weatherSection(data.weather)}
     ${H ? `<h2 class="fd-section">History, ${H.years[0].year}–${H.years[H.years.length - 1].year} <span class="fd-muted">NFIRS, as ${esc(titleCase(H.fd.name || ''))}${H.fd.fdid ? ' (FDID ' + esc(H.fd.fdid) + ')' : ''}</span></h2>
     <p class="fd-note fd-limits"><b>What this history can show was limited by what was required to be recorded at the time.</b> ${historyNote}</p>
     <div class="fd-grid2">
