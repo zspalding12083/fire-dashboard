@@ -41,9 +41,7 @@ tr[tabindex]{cursor:pointer}
 .fd-note{font-size:13px;color:var(--muted);margin:6px 0 0;max-width:64rem}
 .fd-stale{font-size:13px;color:var(--bad);margin:6px 0 0}
 .fd-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--gap)}
-.fd-tiles-six{margin-bottom:var(--gap)}
-@media (min-width:641px){.fd-tiles-six{grid-template-columns:repeat(3,1fr)}}
-@media (min-width:1200px){.fd-tiles-six{grid-template-columns:repeat(6,1fr)}}
+.fd-tiles-now{margin-bottom:var(--gap)}
 .fd-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;min-width:0}
 /* long year tables scroll inside their card, header kept in view */
 .fd-scroll{max-height:460px;overflow:auto}
@@ -779,13 +777,6 @@ function wireHome() {
 }
 const tile = (label, val, sub) => `<div class="fd-card"><div class="fd-tile-label">${label}</div><div class="fd-tile-val">${val}</div><div class="fd-tile-sub">${sub}</div></div>`;
 const card = (id, h, sub, extra = '') => `<section class="fd-card"><h2 class="fd-card-h">${h}</h2>${sub ? `<p class="fd-card-sub">${sub}</p>` : ''}${extra}<div class="fd-chart" id="${id}"></div></section>`;
-// NERIS's public files have no arrival times, so this comes from the last NFIRS year that has them.
-// An average under a minute means alarm and arrival were entered as the same time, so it isn't shown.
-const responseTile = (H, now) => {
-  const y = H && [...H.years].reverse().find((x) => x.response_n >= 10 && x.avg_response >= 1);
-  return y ? tile('Average response time', `${y.avg_response.toFixed(1)} min`, `${y.year}, alarm to arrival. Not published for ${now}.`)
-    : tile('Average response time', '—', `No usable arrival times. Not published for ${now}.`);
-};
 const statusLegend = (thr) => `<div class="fd-legend"><span><i class="fd-sw" style="background:var(--primary)"></i>Reporting (${thr}+ months)</span><span><i class="fd-sw" style="background:var(--warn)"></i>Partial</span><span><i class="fd-sw" style="background:var(--chart-muted)"></i>None yet</span></div>`;
 let CUR = 'NY';            // the state the page is showing
 let COUNTIES = [];         // [[fips, name]] for the county picker, from the search index
@@ -1238,10 +1229,9 @@ async function viewDept(id, month, hyear) {
       `<button class="fd-chip" aria-pressed="${m === month}" data-m="${m}">${monthName(m, 'short')}</button>`).join('')}</div></div>
     <div id="hy-top"></div>
     <div id="neris-now">
-    <section class="fd-tiles fd-tiles-six">
+    <section class="fd-tiles fd-tiles-now">
       ${tile(`Incidents, ${esc(period)}`, fmt(X.incidents), month ? `of ${fmt(d.incidents_year)} in ${meta.year}` : 'All incident types')}
       ${tile('Typical call length', X.median_minutes === null ? '—' : X.median_minutes + ' min', 'Median, from dispatch to clear')}
-      ${responseTile(H, meta.year)}
       ${tile('Units per call', X.avg_units === null ? '—' : X.avg_units, 'Average units responding')}
       ${tile('Mutual aid', `${fmt(aidGiven)} / ${fmt(aidRec)}`, 'Calls with aid given / received')}
       ${tile('Fires', fmt(X.fires.n), X.fires.displaced ? `${fmt(X.fires.displaced)} people displaced` : 'Fire incidents')}

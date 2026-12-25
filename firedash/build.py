@@ -225,7 +225,6 @@ def _history(db, where, args):
     for k, y in sorted(years.items()):
         y["reported"] = sorted(reported.get(y["year"], []))
         y["avg_response"] = round(y["_rs"] / y["_rn"], 1) if y["_rn"] else None
-        y["response_n"] = y["_rn"]   # calls with both times recorded
         y["departments"] = fds.get(k, 0)
         y.pop("_rs"), y.pop("_rn")
         out.append(y)
