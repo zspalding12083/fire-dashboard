@@ -1,4 +1,4 @@
-"""python3 -m firedash --db PATH {serve,refresh,load-state,drop-state,nfirs-import,fcc,weather,status,snapshot}"""
+"""python3 -m firedash --db PATH {serve,refresh,load-state,drop-state,nfirs-import,nfirs-days,fcc,weather,status,snapshot}"""
 import argparse
 import contextlib
 import gzip
@@ -14,7 +14,7 @@ from . import nfirs, server, store
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="firedash", description=__doc__)
-    p.add_argument("--db", required=True, help="SQLite database path")
+    p.add_argument("--db", help="SQLite database path (every command but nfirs-days needs it)")
     p.add_argument("--nfirs-dir", default="/srv/firedash/nfirs",
                    help="folder holding the NFIRS yearly zip files (default: %(default)s)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -32,6 +32,11 @@ def main(argv=None):
     ds = sub.add_parser("drop-state", help="remove a state's data and stop refreshing it")
     ds.add_argument("state")
     sub.add_parser("nfirs-import", help="read the NFIRS zip files for the loaded states")
+    nd = sub.add_parser("nfirs-days", help="read the 2014+ NFIRS zips on this computer and write small nfirs_days*.csv files "
+                        "for a server's NFIRS folder (needs no database)")
+    nd.add_argument("state", nargs="+")
+    nd.add_argument("--out", default="nfirs_days", help="folder to write to (default: %(default)s)")
+    nd.add_argument("--workers", type=int, default=2, help="zips to read at once (default: %(default)s)")
     sub.add_parser("status", help="show loaded states and the last refreshes")
     fc = sub.add_parser("fcc", help="load FCC radio licenses for the loaded states from the FCC folder beside the NFIRS one")
     fc.add_argument("--zip", help="read this copy of l_LMpriv.zip instead")
@@ -47,6 +52,10 @@ def main(argv=None):
             sys.exit(f"unknown state {x!r}; use a two-letter abbreviation such as NY")
         return x
 
+    if a.cmd == "nfirs-days":
+        sys.exit(0 if nfirs.write_days(a.nfirs_dir, [state_arg(x) for x in a.state], a.out, a.workers, log) else 1)
+    if not a.db:
+        p.error("--db is required")
     if a.cmd == "snapshot":
         snapshot(a.db, a.out)
         return

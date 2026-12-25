@@ -47,7 +47,7 @@ minutes to an hour, depending on the state.
 |---|---|---|
 | NERIS departments, stations, incidents | every night, 4:15 AM | automatic |
 | Census boundaries, 2020 population, ZIP areas, hamlets | every night | automatic |
-| Census counts 1980–2020 (state and counties; 2000–2020 for towns and districts) | every night; 2000 and 2010 districts every 90 days | automatic |
+| Census counts for the state and counties (New York 1980–2020, other states 2000–2020), towns and districts (2000–2020) | every night; 2000 and 2010 towns and districts every 90 days | automatic |
 | Weather warnings (National Weather Service, since 2014) | every night | automatic |
 | Firefighter counts | one reading a month, kept | automatic (NERIS has no history, so the trend starts when you install) |
 | FCC radio licenses | every 6 months | automatic download; the 425 MB file is deleted after reading |
@@ -58,19 +58,92 @@ To add an NFIRS year, download it from FEMA's NFIRS annual data page and copy it
 `/srv/firedash/nfirs`. The next night's refresh reads it, after which you can delete the
 zip to save space; the history stays in the database.
 
-The weather section on department pages compares calls day by day, so it needs the 2014–2025 zips
-to have been read by a version that has that section. If yours were read before, and since deleted,
-the section starts with 2026; copy those zips in again and the next refresh reads the daily counts
-from them, leaving the rest of the history as it is. You can also copy a newer FCC file
-(`l_LMpriv.zip`) into `/srv/firedash/fcc` at any time.
+Keep your own copy of the zips: a later version may need to read them again.
 
-For the 911 center names on county pages, open the FCC's
-[911 Master PSAP Registry](https://www.fcc.gov/general/9-1-1-master-psap-registry) page, download the
-registry file in CSV form, and copy it into `/srv/firedash/psap`. The next refresh reads the newest
-CSV there.
+### Start a refresh yourself
 
-Follow a refresh with `journalctl -fu firedash-refresh`, or start one now with
-`sudo systemctl start --no-block firedash-refresh.service`.
+One refresh does everything in the table, in this order: NERIS and Census, new NFIRS files, FCC
+licenses, 911 centers, weather. Start it, then watch it (Ctrl+C stops watching, not the refresh):
+
+```bash
+sudo systemctl start --no-block firedash-refresh.service
+sudo journalctl -fu firedash-refresh
+```
+
+The start command prints nothing when it works. `systemctl is-active firedash-refresh` says
+`activating` while it runs and `inactive` when it's done. New York takes about 10 minutes on a normal night.
+
+### Weather warnings
+
+Nothing to download and no key. The refresh works out each department's county and National Weather
+Service forecast zone, reads every warning for them since 2014 the first time, and after that
+re-reads the last 120 days each night. To read only the weather:
+
+```bash
+sudo -u firedash env PYTHONPATH=/opt/firedash python3 -m firedash --db /var/lib/firedash/firedash.db weather
+```
+
+The section compares calls day by day. Calls from 2026 on come from NERIS. For 2014–2025 it needs
+daily counts from the NFIRS zips. If your zips were read by a version older than the weather section,
+or you started from a ready-made database without daily counts, the section starts with 2026 until
+you do one of these:
+
+- **Copy the 2014–2025 zips** into `/srv/firedash/nfirs` again. The next refresh reads only the daily
+  counts and leaves the rest of the history as it is.
+- **Read the zips on a faster computer** and copy only the results, which is better for a small server
+  or several of them. See the next section.
+
+### Daily counts from another computer
+
+The 2014–2025 zips are about 13 GB; the results for New York are about 400 MB. On a computer with this
+repository, `unzip`, and the zips in one folder (`~/Downloads` here), run:
+
+```bash
+python3 -m firedash --nfirs-dir ~/Downloads nfirs-days NY --out nfirs_days
+```
+
+It needs no database. It writes one `nfirs_days_ny_YEAR.csv` per year and takes a few minutes; add
+`--workers 6` to read six zips at once if the computer has the memory for it. Copy the results to each
+server, then start a refresh there:
+
+```bash
+rsync -az --info=progress2 nfirs_days/ SERVER:/srv/firedash/nfirs/
+ssh -t SERVER 'sudo systemctl start --no-block firedash-refresh.service'
+```
+
+The log says `NFIRS: nfirs_days_ny_2014.csv: calls on … days` for each file. Each is read once, and
+you can delete them from the server afterward. These files hold only the daily counts: the history charts
+still need the zips themselves, or a ready-made database.
+
+### FCC radio licenses
+
+The refresh downloads the FCC's land mobile file by itself the first time and then every six months.
+To update sooner, or if the FCC refuses the download, get
+[`l_LMpriv.zip`](https://data.fcc.gov/download/pub/uls/complete/l_LMpriv.zip) in a browser and copy it into
+the FCC folder. The next refresh reads it if it's newer than the last one:
+
+```bash
+scp l_LMpriv.zip SERVER:/srv/firedash/fcc/
+```
+
+### 911 centers (FCC registry)
+
+Open the FCC's [911 Master PSAP Registry](https://www.fcc.gov/general/9-1-1-master-psap-registry) page,
+download the registry file in CSV form, and copy it into the PSAP folder. The next refresh reads the
+newest CSV there:
+
+```bash
+scp masterpsapregistry*.csv SERVER:/srv/firedash/psap/
+```
+
+### Census counts and maps
+
+Nothing to download and no key. The refresh fetches district and town boundaries, water, ZIP code
+areas and the 2020 Census blocks every night, and counts the 2000 and 2010 blocks into today's
+districts and towns the first time and then every 90 days. Those two are the slow part of a first
+refresh, and the log can sit still for several minutes on each. The district map, the population
+figures and the hamlets all appear when the refresh reaches `refresh ok`.
+[docs/population.md](docs/population.md) explains how people are counted.
 
 ## 4. Open the port in pfSense
 
@@ -158,8 +231,8 @@ Each server keeps its own database, key and certificate, and refreshes itself.
    ssh -t SERVER 'sudo ~/firedash/deploy/install.sh'
    ```
 
-3. **Copy the files that are added by hand**, if you have them: the 911 registry, and either the NFIRS
-   zips or a single department's `nfirs_days*.csv` (see [Adding NFIRS history](README.md#adding-nfirs-history)):
+3. **Copy the files that are added by hand**, if you have them: the 911 registry, and the NFIRS
+   zips or the `nfirs_days*.csv` files made from them (see [Daily counts from another computer](#daily-counts-from-another-computer)):
 
    ```bash
    scp masterpsapregistry*.csv SERVER:/srv/firedash/psap/
@@ -191,6 +264,12 @@ Each server keeps its own database, key and certificate, and refreshes itself.
    ```
 
    If a department page has no district map, or its data stops at an old date, the refresh hasn't run.
+
+`ssh -t` may ask twice: first for your login password, then for `sudo`'s. To log in with a key instead,
+run `ssh-copy-id SERVER` once.
+
+If the installer warns that `unzip` is missing, install it with `sudo apt install unzip`: the 2020+
+NFIRS zips can't be read without it.
 
 To use the new server for the website, put its key and certificate pin in the plugin's settings; they
 differ from the first server's.

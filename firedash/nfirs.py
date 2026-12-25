@@ -12,6 +12,7 @@ incident exposure; only exposure 0 is counted, so each incident counts once), fd
 and codelookup (incident type names). The 1980s-1998 releases are NFIRS 4.1: dBase files holding fire
 incidents only, read by read_41.
 """
+import concurrent.futures
 import csv
 import glob
 import datetime as dt
@@ -388,8 +389,9 @@ def save_days(db, got, states, name, size):
 
 
 def import_day_files(db, folder, states, log=print):
-    """Calls per day for single departments, from nfirs_days*.csv files in the NFIRS folder (columns state,
-    fdid, day, type; one row per incident): for when the yearly zips are not at hand. A department's day
+    """Calls per day from nfirs_days*.csv files in the NFIRS folder (columns state,
+    fdid, day, type; one row per incident): for when the yearly zips are read on
+    another computer (write_days) or not at hand. A department's day
     already read from a zip is left alone."""
     for name in sorted(os.listdir(folder)) if folder and os.path.isdir(folder) else []:
         if not re.fullmatch(r"nfirs_days.*\.csv", name, re.I):
@@ -413,6 +415,50 @@ def import_day_files(db, folder, states, log=print):
             log(f"NFIRS: {name}: calls on {len(days)} days")
         except Exception as e:   # noqa: BLE001 - an extra; tried again next time
             log(f"NFIRS: {name} skipped: {type(e).__name__}: {e}")
+
+
+def _write_days(job):
+    path, states, out = job
+    got = read_zip(path, states, lambda m: None, out)   # nested zips are unpacked beside the results, not in /tmp
+    done = []
+    for st in states:
+        for y in sorted({k[2][:4] for k in got["day"] if k[0] == st}):
+            name, n = f"nfirs_days_{st.lower()}_{y}.csv", 0
+            part = os.path.join(out, f"{name}.{os.getpid()}.part")
+            with open(part, "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["state", "fdid", "day", "type"])
+                for (s, fdid, day), types in sorted((k, v) for k, v in got["day"].items() if k[0] == st and k[2][:4] == y):
+                    for t, c in sorted(types.items()):
+                        w.writerows([(s, fdid, day, t)] * c)
+                        n += c
+            os.replace(part, os.path.join(out, name))
+            done.append((name, n))
+    return done
+
+
+def write_days(folder, states, out, workers=2, log=print):
+    """Read the zips in `folder` on this computer and write nfirs_days_STATE_YEAR.csv files to `out`, for
+    import_day_files on a server to read instead of the zips. True if every zip was read."""
+    files = [p for p in zips(folder) if not (m := re.search(r"(?:19|20)\d\d", os.path.basename(p)))
+             or int(m.group()) >= DAYS_FROM]
+    if not files:
+        log(f"no NFIRS zips from {DAYS_FROM} on in {folder}")
+        return False
+    os.makedirs(out, exist_ok=True)
+    ok = True
+    with concurrent.futures.ProcessPoolExecutor(max(1, workers)) as pool:
+        jobs = {pool.submit(_write_days, (p, states, out)): os.path.basename(p) for p in files}
+        for j in concurrent.futures.as_completed(jobs):
+            try:
+                for name, n in j.result():
+                    log(f"{jobs[j]}: {n:,} incidents -> {name}")
+            except Unsupported as e:   # some other zip in the folder
+                log(f"skipped: {e}")
+            except Exception as e:   # noqa: BLE001 - carry on with the other years
+                ok = False
+                log(f"{jobs[j]} failed: {type(e).__name__}: {e}")
+    return ok
 
 
 def _import_days(db, path, states, log, tmp_parent):
