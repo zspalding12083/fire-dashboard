@@ -280,7 +280,7 @@ function wholeMax(max) {
   for (let p = 1; ; p *= 10) for (const s of [1, 2, 3, 4, 5, 6, 8, 10, 12, 15]) if (4 * s * p >= max) return 4 * s * p;
 }
 // Horizontal bars. rows: [{label, v, color, tip:[lines], href}]
-function hbars(host, rows, aria, rowH = 20) {
+function hbars(host, rows, aria, rowH = 20, group = 0) {   // group: leave a gap after every so many rows
   host.replaceChildren();
   if (!rows.length) { host.innerHTML = '<div class="fd-muted" style="font-size:13px">Nothing recorded.</div>'; return; }
   const W = widthOf(host);
@@ -289,14 +289,15 @@ function hbars(host, rows, aria, rowH = 20) {
   const lw = Math.min(maxLabel, textWidth(svg, rows.map((d) => d.label)));
   const vw = textWidth(svg, rows.map((d) => fmt(d.v)), 'fd-val');
   const m = { l: lw + 8, r: vw + 10 };
-  svg.setAttribute('height', rows.length * rowH);
+  const top = (i) => i * rowH + (group ? Math.floor(i / group) * 10 : 0);
+  svg.setAttribute('height', top(rows.length - 1) + rowH);
   const max = Math.max(1, ...rows.map((d) => d.v));
   const x = (v) => m.l + (W - m.r - m.l) * v / max;
   const bh = Math.min(rowH - 2, rowH * 0.78), t = tip(host);
   rows.forEach((d, i) => {
     const g = el(d.href ? 'a' : 'g', d.href ? { href: d.href, class: 'fd-click' } : {}, svg);
-    const y0 = i * rowH + (rowH - bh) / 2, cy = i * rowH + rowH / 2;
-    el('rect', { x: 0, y: i * rowH, width: W, height: rowH, style: 'fill:transparent' }, g);
+    const y0 = top(i) + (rowH - bh) / 2, cy = top(i) + rowH / 2;
+    el('rect', { x: 0, y: top(i), width: W, height: rowH, style: 'fill:transparent' }, g);
     const lab = el('text', { x: m.l - 6, y: cy, dy: '0.35em', 'text-anchor': 'end' }, g); lab.textContent = d.label; fit(lab, maxLabel);
     el('rect', { x: m.l, y: y0, height: bh, width: Math.max(d.v > 0 ? 1 : 0, x(d.v) - m.l), rx: 2, style: `fill:${d.color}` }, g);
     const val = el('text', { class: 'fd-val', x: x(d.v) + 4, y: cy, dy: '0.35em' }, g); val.textContent = fmt(d.v);
@@ -404,18 +405,16 @@ const wxColor = (k) => WX_COLOR[k] || 'var(--road1)';   // calls: the neutral ba
 const wxTimes = (v) => v == null ? '—' : v.toFixed(1) + '×';
 const wxDay = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 const wxSum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
-// what the columns of the comparison table mean, with this department's own numbers as the example
-function wxExplain(w, span) {
-  const ex = w.by_kind.filter((k) => k.times).sort((a, b) => b.days - a.days)[0];
-  return `<div class="fd-note" id="wx-explain" style="margin-top:12px">
-    <p style="margin:0 0 6px"><b>Warning days:</b> how many days had that kind of warning in effect${span ? ` (${span})` : ''}. <b>Calls those days:</b> all its calls on those days, of every type, not just weather calls. <b>Usual calls:</b> how many it would normally get in that many days, going by the other days of the same months.</p>
-    ${ex ? `<p style="margin:0 0 6px"><b>For example:</b> ${esc(ex.kind.toLowerCase())} warnings were in effect on ${fmt(ex.days)} days. It had ${fmt(ex.calls)} calls on those days, where about ${fmt(Math.round(ex.expected))} would be usual, so ${ex.times.toFixed(1)} times as many.</p>` : ''}
-    <p style="margin:0">A day with two kinds of warning counts under both, but only once in “Any warning”.</p></div>`;
-}
+// Calls in the same number of ordinary days and warning days, so the two can be read side by side:
+// per day for a busy department, per 10 days for one that doesn't have calls every day.
+const wxPer = (w) => w.compare.all.expected / w.compare.all.days >= 3 ? 1 : 10;
+const wxRate = (n, days, per) => { const v = n / days * per; return v >= 10 ? Math.round(v) : +v.toFixed(1); };
+const wxKindColor = (k) => k === 'Any warning' ? 'var(--muted)' : wxColor(k);
 function weatherSection(w, name) {
   if (!w) return '';
-  const all = w.compare.all, ys = w.years, span = ys.length ? (ys.length > 1 ? `${ys[0]} to ${monthName(w.calls_through)}` : `${ys[0]}${w.calls_through.endsWith('-12') ? '' : ', through ' + monthName(w.calls_through)}`) : '';
-  const lede = all.times ? `${esc(name)} had <b>${all.times.toFixed(1)} times</b> its usual number of calls on days with a weather warning (${span}).`
+  const all = w.compare.all, ys = w.years, span = ys.length ? (ys.length > 1 ? `${ys[0]} to ${monthName(w.calls_through)}` : `${ys[0]}${w.calls_through.endsWith('-12') ? '' : ', through ' + monthName(w.calls_through).split(' ')[0]}`) : '';
+  const per = wxPer(w), inDays = (kind) => per === 1 ? `On ${kind === 'ordinary' ? 'an ordinary day' : 'a day with a weather warning'}` : kind === 'ordinary' ? 'In 10 ordinary days' : 'In 10 days with a weather warning';
+  const lede = all.times ? `${inDays('ordinary')}, ${esc(name)} gets about <b>${fmt(wxRate(all.expected, all.days, per))} calls</b>. ${inDays('warning')}, it gets about <b>${fmt(wxRate(all.calls, all.days, per))}</b>${all.times >= 1.05 ? `, or ${all.times.toFixed(1)} times as many` : all.times <= 0.95 ? ', which is fewer' : ', about the same'} (${span}).`
     : `There are too few calls or warning days here for a fair comparison, so this shows the counts only.`;
   return `<section id="weather" style="display:flex;flex-direction:column;gap:var(--gap)">
     <div><h2 class="fd-section" style="margin-bottom:0">Weather warnings and calls <span class="fd-muted">National Weather Service</span></h2>
@@ -429,12 +428,14 @@ function weatherSection(w, name) {
       <section class="fd-card"><h3 class="fd-card-h">The same numbers</h3><p class="fd-card-sub" id="wx-tsub"></p><div id="wx-tbl"></div></section>
     </div>
     <div class="fd-grid2">
-      <section class="fd-card"><h3 class="fd-card-h">Which warnings bring more calls</h3><p class="fd-card-sub">Calls on days with each kind of warning, compared with the other days of the same month${span ? ', ' + span : ''}</p>${w.by_kind.some((k) => k.times) ? '<p class="fd-tile-label" style="margin:0">Times the usual number of calls (1 is an ordinary day)</p><div class="fd-chart" id="wx-kbars" style="margin-bottom:12px"></div>' : ''}<div id="wx-kinds"></div>${wxExplain(w, span)}</section>
+      <section class="fd-card"><h3 class="fd-card-h">Is it busier when there's a warning?${span ? ' ' + span : ''}</h3><p class="fd-card-sub">${w.by_kind.some((k) => k.times) || all.times ? `Average calls ${per === 1 ? 'per day' : 'in 10 days'}: days with a warning next to ordinary days` : 'Too few calls or warning days to compare fairly'}</p>
+        ${w.by_kind.some((k) => k.times) || all.times ? '<div class="fd-chart" id="wx-kbars" style="margin-bottom:12px"></div>' : ''}<div id="wx-kinds"></div>
+        <p class="fd-note">Counts every type of call, not just weather calls. Ordinary days are days in the same months with no warning.</p></section>
       <section class="fd-card"><h3 class="fd-card-h">Busiest days</h3><p class="fd-card-sub" id="wx-bsub"></p><div id="wx-busy"></div></section>
     </div>
     <details class="fd-details"><summary>How to read this</summary>
-      <p><b>How days are compared.</b> Each day with a warning is compared with days in the same month that had none, so the time of year doesn't skew the result. “Times usual” is left blank when there are too few warning days or calls to be fair.</p>
-      ${w.without_top ? `<p><b>Big storms carry a lot of it.</b> Without the 10 busiest warning days, it is ${w.without_top.toFixed(1)} times the usual calls. On ${pct(w.quiet_days, w.warning_days)} of the warning days there were no calls at all.</p>` : ''}
+      <p><b>How days are compared.</b> Each day with a warning is compared with days in the same month that had none, so the time of year doesn't skew the result. That is why the ordinary figure differs a little from one kind of warning to the next. The comparison is left blank when there are too few warning days or calls to be fair. A day with two kinds of warning counts under both, but only once in “Any warning”.</p>
+      ${w.without_top ? `<p><b>Big storms carry a lot of it.</b> Without the 10 busiest warning days, it is ${w.without_top.toFixed(1)} times as many calls as ordinary days. On ${pct(w.quiet_days, w.warning_days)} of the warning days there were no calls at all.</p>` : ''}
       <p><b>A warning covers an area, not a district.</b> These are for its county (${esc(w.area.county)})${w.area.zone ? ` and forecast zone (${esc(w.area.zone)})` : ''}, so a storm may have missed this department.</p>
       <p><b>Only warnings are counted.</b> Watches and advisories are not, and neither are fog, frost, freeze and red flag warnings. Busiest days also list advisories.</p>
       ${w.left_out.length ? `<p><b>Months left out of the comparison</b> for having few or no calls on record: ${w.left_out.map((m) => monthName(m)).join(', ')}.</p>` : ''}
@@ -453,7 +454,7 @@ function weatherView(w) {   // returns draw(year): year is the one picked in the
     const noCalls = year === w.neris_year ? `NERIS has no calls from this department for ${year} yet.` : `Calls by day aren't loaded for ${year}.`;
     $('#wx-year').textContent = old ? `This section starts in 2014: before that, NFIRS doesn't have every kind of call.`
       : !hasCalls ? `${noCalls} Only the warnings are shown.`
-      : w.years.length > 1 && cy ? (cy.times ? `In ${year}: ${cy.times.toFixed(1)} times, with ${fmt(cy.calls)} calls on ${fmt(cy.days)} warning days (about ${fmt(Math.round(cy.expected))} expected).` : `In ${year} alone there were too few warning days or calls to compare.`) : '';
+      : w.years.length > 1 && cy ? (cy.times ? `In ${year} alone: ${fmt(cy.calls)} calls on ${fmt(cy.days)} warning days. The same number of ordinary days would bring about ${fmt(Math.round(cy.expected))}.` : `In ${year} alone there were too few warning days or calls to compare.`) : '';
     let rows;
     if (monthly) rows = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`).map((m) => ({ key: m, long: monthName(m),
       label: (bw) => monthName(m, bw > 30 ? 'short' : 'narrow'), w: w.warnings[m] || {}, c: m in w.months ? w.months[m] : null, future: m > w.warnings_through.slice(0, 7) }));
@@ -473,11 +474,17 @@ function weatherView(w) {   // returns draw(year): year is the one picked in the
     sortTable($('#wx-tbl'), [{ k: 'key', label: monthly ? 'Month' : 'Year', render: (r) => r.long }, ...w.kinds.map((k) => ({ k, label: name(k), num: true })),
       { k: 'total', label: 'All warnings', num: true }, { k: 'c', label: 'Calls', num: true }],
       rows.map((r) => { const o = { key: r.key, long: r.long, c: r.c, total: r.future ? null : wxSum(r.w) }; w.kinds.forEach((k) => { o[k] = r.future ? null : (r.w[k] || 0); }); return o; }), { sortKey: 'key', sortDir: 1 });
-    if ($('#wx-kbars')) hbars($('#wx-kbars'), w.by_kind.filter((k) => k.times).sort((a, b) => b.times - a.times).map((k) => ({ label: k.kind, v: +k.times.toFixed(1), color: wxColor(k.kind),
-      tip: [k.kind, wxTimes(k.times) + ' the usual calls', `${fmt(k.calls)} calls on ${fmt(k.days)} days, about ${fmt(Math.round(k.expected))} expected`] })), 'Bar chart of calls on warning days, as a multiple of the usual number');
-    sortTable($('#wx-kinds'), [{ k: 'kind', label: 'Kind of warning', render: (r) => swatch(wxColor(r.kind), r.kind) }, { k: 'days', label: 'Warning days', num: true }, { k: 'calls', label: 'Calls those days', num: true },
-      { k: 'expected', label: 'Usual calls', num: true, render: (r) => fmt(Math.round(r.expected)) }, { k: 'times', label: 'Times usual', num: true, render: (r) => wxTimes(r.times) }],
-      [...w.by_kind, { kind: 'Any warning', ...w.compare.all }], { sortKey: 'times' });
+    const per = wxPer(w), kinds = [{ kind: 'Any warning', ...w.compare.all }, ...[...w.by_kind].sort((a, b) => (b.times || 0) - (a.times || 0))]
+      .map((k) => ({ ...k, normal: k.times ? wxRate(k.expected, k.days, per) : null, warned: k.times ? wxRate(k.calls, k.days, per) : null }));
+    const unit = per === 1 ? 'per day' : 'in 10 days';
+    if ($('#wx-kbars')) hbars($('#wx-kbars'), kinds.filter((k) => k.times).flatMap((k) => {
+      const tip = [k.kind, `${fmt(k.warned)} calls ${unit} with a warning`, `${fmt(k.normal)} calls ${unit} on ordinary days`, `From ${fmt(k.calls)} calls on ${fmt(k.days)} warning days`];
+      return [{ label: k.kind, v: k.warned, color: wxKindColor(k.kind), tip }, { label: 'Ordinary days', v: k.normal, color: 'var(--chart-muted)', tip }];
+    }), `Bar chart of average calls ${unit}, on days with each kind of warning and on ordinary days; the table below has the numbers`, 20, 2);
+    sortTable($('#wx-kinds'), [{ k: 'kind', label: 'Kind of warning', render: (r) => swatch(wxKindColor(r.kind), r.kind) },
+      { k: 'normal', label: 'Ordinary days', num: true, render: (r) => r.normal === null ? '—' : fmt(r.normal) }, { k: 'warned', label: 'Warning days', num: true, render: (r) => r.warned === null ? '—' : fmt(r.warned) },
+      { k: 'times', label: 'Difference', num: true, render: (r) => wxTimes(r.times) }, { k: 'days', label: 'Based on', num: true, render: (r) => (r.times ? '' : `${fmt(r.calls)} call${r.calls === 1 ? '' : 's'}, `) + `${fmt(r.days)} day${r.days === 1 ? '' : 's'}` }],
+      kinds, { sortKey: 'days' });
     const busy = (monthly ? w.busiest[year] : w.busiest.all) || [];
     $('#wx-bsub').textContent = (monthly ? year : 'All years') + ', with the warnings and advisories in effect that day';
     if (!busy.length) $('#wx-busy').innerHTML = `<p class="fd-muted">${monthly && !hasCalls ? esc(noCalls) : 'No day with more than one call.'}</p>`;
