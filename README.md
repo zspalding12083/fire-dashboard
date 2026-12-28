@@ -49,7 +49,13 @@ All the sources are public and free, and none of them needs an API key.
 
 `data/` holds the extracts the project started from, taken on 2026-12-11: NERIS departments for the US and New York, New York stations, every 2026 NERIS incident for Ulster County, the NYS directory, and the Ulster NERIS ⇄ NYS reconciliation. `firedash/counties.json` (Census county names) and `firedash/nfirs41_codes.json` (NFIRS 4.1 incident type names, from FEMA's code list) ship with the code. The dashboard itself downloads fresh data; it doesn't read `data/`. `scripts/` has the one-off pulls that made those extracts, and `dashboard_sample/` is the first static Ulster County prototype.
 
-The NFIRS yearly files (46 zips, about 18 GB) aren't included. Download them from FEMA (see below).
+The national NFIRS yearly files (46 zips, about 18 GB) aren't included. Download them from FEMA, or use the New York files below.
+
+### New York NFIRS files, 1980–2025
+
+The `nfirs_ny_YEAR.zip` files in the [New York NFIRS release](https://github.com/zspalding12083/fire-dashboard/releases/tag/nfirs-ny-1980-2025) (46 files, about 400 MB) hold New York's rows of the NFIRS tables this project reads, with all their columns: `basicincident`, `fdheader` and the `codelookup` code list from 1999 on, and the dBase files `incident` (fires only) and `incid01` for 1980–1998. They leave out the other tables, including the incident address and casualty tables. The importer reads them like FEMA's own zips; see [INSTALL.md](INSTALL.md#new-york-nfirs-files).
+
+**Source:** FEMA / U.S. Fire Administration, [NFIRS Annual Data](https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data) (OpenFEMA), "All Incidents" releases for 1980–2025, downloaded 2026-12-24 (2014–2025) and 2026-12-28 (1980–2013) and filtered to New York. This project uses FEMA's OpenFEMA data but is not endorsed by FEMA. The Federal Government or FEMA cannot vouch for the data or analyses derived from these data after the data have been retrieved from the agency's website. See the [OpenFEMA terms](https://www.fema.gov/about/openfema/terms-conditions).
 
 ### Ready-made database
 

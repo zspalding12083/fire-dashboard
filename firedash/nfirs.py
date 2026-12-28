@@ -51,6 +51,13 @@ def zips(folder):
     return sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(".zip"))
 
 
+def only_state(name):
+    """The state a one-state zip written by write_extracts holds (nfirs_ny_2014.zip -> NY), or None for a
+    national file. Such a zip must not be read for other states: it would replace their year with nothing."""
+    m = re.fullmatch(r"nfirs_([a-z]{2})_\d{4}\.zip", name, re.I)
+    return m.group(1).upper() if m else None
+
+
 DEFLATE64 = 9   # used for the big files in the 2020+ releases; Python's zipfile cannot read it
 
 
@@ -461,6 +468,105 @@ def write_days(folder, states, out, workers=2, log=print):
     return ok
 
 
+def _extract_41(members, st, dst):
+    """Copy one state's records of the two NFIRS 4.1 dBase files to the zip `dst`. Returns {year: records}."""
+    years = {}
+    for name in ("incident.dbf", "incid01.dbf"):
+        op = next((o for b, o in members if b == name), None)
+        if not op:
+            continue
+        keep = []
+        with op() as f:
+            head = f.read(32)
+            n, hl, rl = struct.unpack("<IHH", head[4:12])
+            rest = f.read(hl - 32)
+            _, _, fields = _dbf(io.BytesIO(head + rest))
+            a, b = fields["STATE"]
+            for _ in range(n):
+                r = f.read(rl)
+                if len(r) < rl:
+                    break
+                if r[:1] == b"*" or r[a:b].decode("latin-1").strip().upper() != st:
+                    continue
+                keep.append(r)
+                if name == "incident.dbf":
+                    y = r[slice(*fields["I_YEAR"])].decode("latin-1").strip()
+                    y = (1900 + int(y) if len(y) == 2 else int(y)) if y.isdigit() else None
+                    years[y] = years.get(y, 0) + 1
+        with dst.open(name, "w") as out:   # same header, with the new record count
+            out.write(head[:4] + struct.pack("<I", len(keep)) + head[8:] + rest + b"".join(keep) + b"\x1a")
+    return years
+
+
+def _extract(job):
+    path, st, out = job
+    name = os.path.basename(path)
+    with tempfile.TemporaryDirectory(prefix="nfirs-", dir=out) as tmp, zipfile.ZipFile(path) as zf:
+        members = list(_members(zf, path, tmp))
+        old = not _find(members, "basicincident")
+        if old and not any(b == "incident.dbf" for b, _ in members):
+            raise Unsupported(f"{name}: no basicincident file inside (not an 'All Incidents' release?)")
+        part, n, years = os.path.join(tmp, "out.zip"), 0, {}
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as dst:
+            if old:
+                years = _extract_41(members, st, dst)
+                n = sum(years.values())
+            for stem in () if old else ("basicincident", "fdheader", "codelookup"):   # the tables read_zip uses
+                op = _find(members, stem)
+                if not op:
+                    continue
+                with op() as src, dst.open(stem + ".txt", "w", force_zip64=True) as raw:
+                    cols, delim, text, rows = _reader(src)
+                    to = io.TextIOWrapper(raw, encoding="latin-1", newline="")
+                    i = cols.index("STATE") if stem != "codelookup" else None
+                    i_date = cols.index("INC_DATE") if stem == "basicincident" else None
+                    w = csv.writer(to, lineterminator="\r\n") if delim == "," else None
+                    put = w.writerow if w else (lambda r: to.write("^".join(r) + "\r\n"))
+                    put(cols)
+                    for r in rows:
+                        if i is not None and (len(r) <= i or _clean(r[i]).upper() != st):
+                            continue
+                        put(r)
+                        if i_date is not None:
+                            n += 1
+                            y = _date(r[i_date])[0] if len(r) > i_date else None
+                            years[y] = years.get(y, 0) + 1
+                    to.flush()
+                    to.detach()
+        years.pop(None, None)
+        if not years:
+            return None, 0
+        m = re.search(r"(?:19|20)\d\d", name)   # the release's year, or else the year of most records
+        result = f"nfirs_{st.lower()}_{m.group() if m else max(years, key=years.get)}.zip"
+        os.replace(part, os.path.join(out, result))
+        return result, n
+
+
+def write_extracts(folder, states, out, workers=2, log=print):
+    """Write nfirs_STATE_YEAR.zip files to `out`: one state's rows of the tables the importer reads, with all
+    their columns, from the yearly national zips in `folder`. import_dir reads them like FEMA's own zips.
+    True if every zip was read."""
+    files = [p for p in zips(folder) if "nfirs" in os.path.basename(p).lower() and not only_state(os.path.basename(p))]
+    if not files:
+        log(f"no NFIRS zips in {folder}")
+        return False
+    os.makedirs(out, exist_ok=True)
+    ok = True
+    with concurrent.futures.ProcessPoolExecutor(max(1, workers)) as pool:
+        jobs = {pool.submit(_extract, (p, st, out)): (os.path.basename(p), st) for p in files for st in states}
+        for j in concurrent.futures.as_completed(jobs):
+            name, st = jobs[j]
+            try:
+                result, n = j.result()
+                log(f"{name}: {n:,} {st} records -> {result}" if result else f"{name}: nothing for {st}")
+            except Unsupported as e:
+                log(f"skipped: {e}")
+            except Exception as e:   # noqa: BLE001 - carry on with the other years
+                ok = False
+                log(f"{name} failed: {type(e).__name__}: {e}")
+    return ok
+
+
 def _import_days(db, path, states, log, tmp_parent):
     """Read calls per day from a zip whose monthly counts are already in. True if all went well."""
     name, size = os.path.basename(path), os.path.getsize(path)
@@ -496,7 +602,7 @@ def import_dir(db, folder, states, log=print):
     for path in files:
         name, size = os.path.basename(path), os.path.getsize(path)
         done = {r[0] for r in db.execute("SELECT state FROM nfirs_done WHERE file=? AND size=?", (name, size))}
-        todo = [s for s in states if s not in done]
+        todo = [s for s in states if s not in done and only_state(name) in (None, s)]
         if not todo:
             ok = _import_days(db, path, states, log, tmp_parent) and ok
             continue

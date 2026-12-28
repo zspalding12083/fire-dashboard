@@ -115,6 +115,25 @@ The log says `NFIRS: nfirs_days_ny_2014.csv: calls on … days` for each file. E
 you can delete them from the server afterward. These files hold only the daily counts: the history charts
 still need the zips themselves, or a ready-made database.
 
+### New York NFIRS files
+
+For New York you don't need FEMA's national zips. The `nfirs_ny_YEAR.zip` files hold only
+New York's rows for 1980–2025 and give the same yearly history and daily counts. Download them from the
+[New York NFIRS release](https://github.com/zspalding12083/fire-dashboard/releases/tag/nfirs-ny-1980-2025), copy them to the server and start a refresh:
+
+```bash
+rsync -a --info=progress2 nfirs_ny_*.zip SERVER:/srv/firedash/nfirs/
+```
+
+Files changed in the last 10 minutes are left for the next refresh, in case they're still copying.
+
+The data comes from FEMA's [NFIRS annual data page](https://www.fema.gov/about/openfema/data-sets/fema-usfa-nfirs-annual-data) (OpenFEMA).
+To make the same files for any state from FEMA's zips:
+
+```bash
+python3 -m firedash --nfirs-dir ~/Downloads nfirs-extract NY --out nfirs_extract
+```
+
 ### FCC radio licenses
 
 The refresh downloads the FCC's land mobile file by itself the first time and then every six months.
